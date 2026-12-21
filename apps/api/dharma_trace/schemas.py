@@ -1,0 +1,264 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+
+from .models import (
+    AuditOutcome,
+    KeyStatus,
+    MembershipStatus,
+    Role,
+    TenantStatus,
+    UserStatus,
+)
+from .security.rbac import ASSIGNABLE_ROLES
+
+TENANT_SLUG_PATTERN = r"^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$"
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+
+class TenantOut(StrictModel):
+    id: uuid.UUID
+    slug: str
+    name: str
+    jurisdiction: str
+    status: TenantStatus
+    created_at: datetime
+
+
+class UserOut(StrictModel):
+    id: uuid.UUID
+    email: str
+    full_name: str
+    status: UserStatus
+    mfa_enabled: bool
+    last_login_at: datetime | None
+    created_at: datetime
+
+
+class MemberOut(StrictModel):
+    user_id: uuid.UUID
+    email: str
+    full_name: str
+    role: Role
+    status: MembershipStatus
+    mfa_enabled: bool
+    user_status: UserStatus
+    created_at: datetime
+    updated_at: datetime
+
+
+class SessionOut(StrictModel):
+    id: uuid.UUID
+    amr: list[str]
+    ip_address: str | None
+    user_agent: str | None
+    created_at: datetime
+    last_used_at: datetime
+    expires_at: datetime
+    revoked_at: datetime | None
+    current: bool = False
+
+
+class RegisterOrganizationRequest(StrictModel):
+    organization_name: str = Field(min_length=2, max_length=200)
+    tenant_slug: str = Field(pattern=TENANT_SLUG_PATTERN)
+    jurisdiction: str = Field(pattern=r"^[A-Z]{2}$")
+    full_name: str = Field(min_length=2, max_length=200)
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=256)
+
+    @field_validator("organization_name", "full_name")
+    @classmethod
+    def strip_names(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        if len(cleaned) < 2:
+            raise ValueError("Must contain at least 2 characters")
+        return cleaned
+
+
+class LoginRequest(StrictModel):
+    tenant_slug: str = Field(pattern=TENANT_SLUG_PATTERN)
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=256)
+
+
+class MfaVerifyRequest(StrictModel):
+    challenge_token: str = Field(min_length=20, max_length=4096)
+    code: str = Field(min_length=6, max_length=32)
+
+
+class TokenResponse(StrictModel):
+    mfa_required: Literal[False] = False
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_in: int
+    csrf_token: str
+    user: UserOut
+    tenant: TenantOut
+    role: Role
+    permissions: list[str]
+
+
+class MfaRequiredResponse(StrictModel):
+    mfa_required: Literal[True] = True
+    challenge_token: str
+    expires_in: int
+
+
+LoginResponse = TokenResponse | MfaRequiredResponse
+
+
+class MeResponse(StrictModel):
+    user: UserOut
+    tenant: TenantOut
+    role: Role
+    permissions: list[str]
+    session: SessionOut
+
+
+class MfaEnrollResponse(StrictModel):
+    secret: str
+    provisioning_uri: str
+
+
+class MfaCodeRequest(StrictModel):
+    code: str = Field(min_length=6, max_length=32)
+
+
+class MfaActivateResponse(StrictModel):
+    mfa_enabled: Literal[True] = True
+    recovery_codes: list[str]
+
+
+class MfaDisableRequest(StrictModel):
+    password: str = Field(min_length=1, max_length=256)
+    code: str = Field(min_length=6, max_length=32)
+
+
+class MessageResponse(StrictModel):
+    message: str
+
+
+class InvitationCreateRequest(StrictModel):
+    email: EmailStr
+    role: Role
+
+    @field_validator("role")
+    @classmethod
+    def role_is_assignable(cls, value: Role) -> Role:
+        if value not in ASSIGNABLE_ROLES:
+            raise ValueError("This role cannot be assigned by invitation")
+        return value
+
+
+class InvitationOut(StrictModel):
+    id: uuid.UUID
+    email: str
+    role: Role
+    expires_at: datetime
+    accepted_at: datetime | None
+    revoked_at: datetime | None
+    created_at: datetime
+
+
+class InvitationCreatedOut(InvitationOut):
+    invite_token: str = Field(description="Returned once. Deliver it to the invitee over a trusted channel.")
+
+
+class AcceptInvitationRequest(StrictModel):
+    token: str = Field(min_length=20, max_length=512)
+    full_name: str | None = Field(default=None, max_length=200)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class AcceptInvitationResponse(StrictModel):
+    accepted: Literal[True] = True
+    tenant_slug: str
+    requires_login: Literal[True] = True
+
+
+class MemberUpdateRequest(StrictModel):
+    role: Role | None = None
+    status: MembershipStatus | None = None
+
+    @field_validator("role")
+    @classmethod
+    def role_is_assignable(cls, value: Role | None) -> Role | None:
+        if value is not None and value not in ASSIGNABLE_ROLES:
+            raise ValueError("This role cannot be assigned in Phase 1")
+        return value
+
+    @model_validator(mode="after")
+    def at_least_one_change(self) -> MemberUpdateRequest:
+        if self.role is None and self.status is None:
+            raise ValueError("Provide at least one of role or status")
+        return self
+
+
+class TenantKeyOut(StrictModel):
+    version: int
+    algorithm: str
+    kek_id: str
+    status: KeyStatus
+    created_at: datetime
+    retired_at: datetime | None
+
+
+class AuditEventOut(StrictModel):
+    id: uuid.UUID
+    sequence: int
+    actor_user_id: uuid.UUID | None
+    actor_type: str
+    action: str
+    resource_type: str
+    resource_id: str | None
+    outcome: AuditOutcome
+    ip_address: str | None
+    user_agent: str | None
+    request_id: str | None
+    details: dict[str, Any]
+    occurred_at: datetime
+    prev_hash: str
+    event_hash: str
+
+
+class AuditListResponse(StrictModel):
+    items: list[AuditEventOut]
+    has_more: bool
+
+
+class AuditVerifyResponse(StrictModel):
+    valid: bool
+    checked_events: int
+    first_invalid_sequence: int | None
+    head_sequence: int
+    computed_last_hash: str | None
+
+
+class OverviewResponse(StrictModel):
+    tenant: TenantOut
+    role: Role
+    member_counts: dict[str, int]
+    active_sessions: int
+    audit_events: int
+    current_key: TenantKeyOut
+    mfa_adopted_members: int
+    pending_invitations: int
+    platform_phase: str
+
+
+class HealthResponse(StrictModel):
+    status: Literal["ok", "degraded"]
+    service: str
+    version: str
+    checks: dict[str, str] = Field(default_factory=dict)
+
+
+PositiveLimit = Annotated[int, Field(ge=1, le=200)]

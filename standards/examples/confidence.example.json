@@ -1,0 +1,12 @@
+{
+  "score": 0.58,
+  "band": "moderate",
+  "method": "composite",
+  "limitations": [
+    "Only one synthetic evidence package supports this assessment.",
+    "Shared infrastructure can serve unrelated services and does not identify an operator."
+  ],
+  "calibration_version": null,
+  "evidence_count": 1,
+  "source_reliability": "B"
+}

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dharma-trace:schema:confidence-semantics:0.1.0",
+  "title": "DHARMA TRACE confidence semantics (draft 0.1.0)",
+  "description": "A bounded confidence statement with explicit limitations. A score is an analytic judgement or calibrated model output, not a probability of guilt, identity or criminal conduct. Band meanings: very_low 0.00-0.20; low >0.20-0.40; moderate >0.40-0.60; high >0.60-0.80; very_high >0.80-1.00.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["score", "band", "method", "limitations", "calibration_version"],
+  "properties": {
+    "score": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Normalised confidence in [0, 1]. Higher values mean stronger support for the specific bounded assertion only."
+    },
+    "band": {
+      "enum": ["very_low", "low", "moderate", "high", "very_high"],
+      "description": "Coarse display band derived from the documented score ranges. Bands must not be shown without limitations."
+    },
+    "method": {
+      "enum": ["analyst_judgement", "source_scoring", "model_calibrated", "composite"]
+    },
+    "limitations": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 8, "maxLength": 500 },
+      "description": "At least one concrete limitation must accompany every confidence statement."
+    },
+    "calibration_version": {
+      "type": ["string", "null"],
+      "pattern": "^[A-Za-z0-9._-]{2,64}$",
+      "description": "Calibration report or method version. Required for model_calibrated confidence."
+    },
+    "evidence_count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of independent evidence records considered."
+    },
+    "source_reliability": {
+      "enum": ["A", "B", "C", "D", "E", "F", "unknown"],
+      "description": "Admiralty-style source reliability marker, kept separate from the analytical confidence score."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "method": { "const": "model_calibrated" } },
+        "required": ["method"]
+      },
+      "then": {
+        "required": ["calibration_version"],
+        "properties": { "calibration_version": { "type": "string" } }
+      }
+    }
+  ]
+}

@@ -1,0 +1,227 @@
+# DHARMA TRACE API — Phase 1 Contract
+
+Base URL (local): `http://localhost:8000`. Machine-readable OpenAPI: `GET /api/v1/openapi.json`; interactive docs: `GET /api/docs`.
+
+All endpoints below are Phase 1 only. Evidence, intelligence, financial, campaign, AI and exchange endpoints do not exist yet.
+
+## Conventions
+
+- JSON request and response bodies (UTF-8). Unknown request fields are rejected with `422`.
+- Identifiers are UUID strings. Timestamps are ISO 8601 UTC (`+00:00`) and stored as UTC.
+- All API responses are `Cache-Control: no-store` and include `X-Request-ID` (echoed if the client supplies a safe 8–64 character ID).
+- Errors use one envelope:
+
+```json
+{
+  "error": {
+    "code": "authz.denied",
+    "message": "You do not have permission to perform this action",
+    "details": null
+  },
+  "request_id": "8f2c1d0e9b7a4c3d8e1f0a2b3c4d5e6f"
+}
+```
+
+- Common status codes: `200` OK, `201` created, `400` invalid business action, `401` authentication failed/required, `403` permission, CSRF, Origin or access denied, `404` not found or not in tenant scope, `405` method not allowed, `409` state conflict, `413` body too large, `422` validation or policy failure, `429` rate limited with `Retry-After`, `500` unexpected, `503` rate limiter unavailable.
+
+## Authentication
+
+The API supports two methods against the same sessions:
+
+1. **Cookie session (browser)**
+   - `dharma_access` — JWT access token, `HttpOnly`, `SameSite=Lax`, path `/`, 15-minute default lifetime, `Secure` in production.
+   - `dharma_refresh` — opaque tenant-scoped refresh token, `HttpOnly`, `SameSite=Lax`, path `/api/v1/auth`, 7-day default lifetime, rotated on every refresh.
+   - `dharma_csrf` — readable CSRF token, `SameSite=Lax`, path `/`, `Secure` in production.
+   - Unsafe methods (`POST`, `PATCH`, `DELETE`) with cookie credentials must send `X-CSRF-Token` equal to the `dharma_csrf` cookie. Browser requests with an `Origin` header must match the configured CORS allowlist.
+2. **Bearer token (API client)**
+   - Send `Authorization: Bearer <access_token>` using the `access_token` returned by registration, login, MFA verification or refresh.
+   - Bearer requests are not subject to the CSRF double-submit check. Do not store access tokens in browser local storage.
+
+MFA flow: `/auth/login` returns `{mfa_required: true, challenge_token, expires_in}` without setting session cookies. Submit the challenge token and a 6-digit TOTP code or recovery code to `/auth/mfa/verify` to receive the session.
+
+Rate limits use a fixed window keyed by client IP (and by tenant + email hash for login). Defaults: registration 5/hour; login 30/5 min per IP and 10/15 min per account; MFA verify 30/5 min; refresh 120/5 min; invitations 60/hour; invitation acceptance 20/hour; audit verify 30/5 min.
+
+## Endpoint summary
+
+`permission` applies to authenticated routes. Public routes still apply rate limits and validation.
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/health/live` | Public | Liveness, version |
+| GET | `/health/ready` | Public | Database readiness; `503` when unavailable |
+| POST | `/api/v1/auth/register-organization` | Public | Create workspace, wrapped DEK, owner and first session |
+| POST | `/api/v1/auth/login` | Public | Password sign-in; returns tokens or MFA challenge |
+| POST | `/api/v1/auth/mfa/verify` | Public | Complete MFA challenge with TOTP/recovery code |
+| POST | `/api/v1/auth/refresh` | Refresh cookie + CSRF | Rotate refresh token; issue new access token |
+| POST | `/api/v1/auth/accept-invitation` | Public | Accept an invitation; never auto-signs in |
+| POST | `/api/v1/auth/logout` | Session + CSRF | Revoke current session, clear cookies |
+| GET | `/api/v1/auth/me` | Session | Current user, tenant, role, permissions, session |
+| GET | `/api/v1/auth/sessions` | Session | Caller's sessions in the current tenant |
+| DELETE | `/api/v1/auth/sessions/{session_id}` | Session + CSRF | Revoke one of the caller's sessions |
+| POST | `/api/v1/auth/mfa/enroll` | Session + CSRF | Generate and store pending MFA secret |
+| POST | `/api/v1/auth/mfa/activate` | Session + CSRF | Verify first TOTP code; enable MFA; return recovery codes |
+| POST | `/api/v1/auth/mfa/disable` | Session + CSRF | Disable MFA with password + code; revoke other sessions |
+| GET | `/api/v1/tenants/current` | `tenant.read` | Current workspace profile |
+| GET | `/api/v1/tenants/current/overview` | `tenant.read` | Counts, key metadata and Phase 1 posture |
+| GET | `/api/v1/tenants/current/keys` | `tenant.read` | Key version metadata (never key material) |
+| POST | `/api/v1/tenants/current/keys/rotate` | `tenant.key.rotate` | Retire active DEK version, create new active version |
+| GET | `/api/v1/members` | `member.read` | Membership directory |
+| POST | `/api/v1/members/invitations` | `member.invite` | Create single-use invitation; raw token returned once |
+| PATCH | `/api/v1/members/{user_id}` | `member.update` | Change non-owner member role and/or status |
+| GET | `/api/v1/audit-events` | `audit.read` | Page and filter the workspace audit chain |
+| GET | `/api/v1/audit-events/verify` | `audit.verify` | Recompute the full workspace chain |
+
+## Selected request and response examples
+
+### Register an institution workspace
+
+`POST /api/v1/auth/register-organization` → `201 TokenResponse`
+
+```json
+{
+  "organization_name": "Example Financial Intelligence Unit",
+  "tenant_slug": "example-fiu",
+  "jurisdiction": "IN",
+  "full_name": "Asha Rao",
+  "email": "asha.rao@example.org",
+  "password": "Correct-Horse-Battery-9!"
+}
+```
+
+The response includes `access_token`, `expires_in`, `csrf_token`, `user`, `tenant`, `role` (`owner`) and `permissions`, and sets the three cookies. `tenant_slug` must match `^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$`. `jurisdiction` is two uppercase letters. Passwords follow the policy in `SECURITY.md`.
+
+### Sign in
+
+`POST /api/v1/auth/login` → `200 TokenResponse | MfaRequiredResponse`
+
+```json
+{ "tenant_slug": "example-fiu", "email": "asha.rao@example.org", "password": "Correct-Horse-Battery-9!" }
+```
+
+Without MFA: `TokenResponse` with cookies. With MFA:
+
+```json
+{ "mfa_required": true, "challenge_token": "<short-lived JWT>", "expires_in": 300 }
+```
+
+`POST /api/v1/auth/mfa/verify` → `200 TokenResponse`
+
+```json
+{ "challenge_token": "<token>", "code": "123456" }
+```
+
+`code` accepts a 6-digit TOTP code or a recovery code in `XXXX-XXXX-XXXX` form. Reusing a TOTP step or recovery code fails.
+
+### Refresh and logout
+
+`POST /api/v1/auth/refresh` requires the refresh cookie and matching `X-CSRF-Token`. It returns a new `TokenResponse` and rotates both the refresh token and CSRF token. Reuse of an old refresh token revokes the session and returns `401 auth.refresh_reuse`. There is no request body.
+
+`POST /api/v1/auth/logout` requires a session and CSRF header. It revokes the session and refresh tokens immediately and clears cookies.
+
+### Invite and accept
+
+`POST /api/v1/members/invitations` → `201 InvitationCreatedOut`
+
+```json
+{ "email": "meera.nair@example.org", "role": "auditor" }
+```
+
+`role` is one of `admin`, `analyst`, `reviewer`, `auditor`. `owner` is rejected. The response contains the invitation metadata plus `invite_token` exactly once. Email delivery is not implemented; deliver the token/link over a trusted channel.
+
+`POST /api/v1/auth/accept-invitation` → `200 AcceptInvitationResponse`
+
+```json
+{
+  "token": "<invite_token>",
+  "full_name": "Meera Nair",
+  "password": "Correct-Horse-Battery-9!"
+}
+```
+
+`full_name` is required for a new account. For an existing account, the supplied password must match the existing account password and `full_name` is ignored. No session is created; the user signs in normally. Response: `{"accepted": true, "tenant_slug": "example-fiu", "requires_login": true}`.
+
+### Update a member
+
+`PATCH /api/v1/members/{user_id}` → `200 MemberOut`
+
+```json
+{ "role": "reviewer", "status": "active" }
+```
+
+At least one field is required. Owner membership, self-changes and admin changes to owners return `409`. Suspending revokes the target's sessions in the current tenant.
+
+### Audit queries
+
+`GET /api/v1/audit-events?limit=50&before_sequence=25&action=member.invited&outcome=success`
+
+- `limit`: 1–200, default 50.
+- `before_sequence`: return events with a lower sequence, newest first.
+- `action`: exact action string, e.g. `auth.login_failed`.
+- `outcome`: `success`, `failure` or `denied`.
+
+Response: `{ "items": [AuditEventOut...], "has_more": true }`. Each event includes both `prev_hash` and `event_hash`, actor, source metadata, request ID and JSON `details`.
+
+`GET /api/v1/audit-events/verify` → `200 AuditVerifyResponse`
+
+```json
+{
+  "valid": true,
+  "checked_events": 12,
+  "first_invalid_sequence": null,
+  "head_sequence": 12,
+  "computed_last_hash": "…"
+}
+```
+
+A read-only action; verification is a `GET` with a rate limit. There are no update or delete routes for audit events.
+
+### Key rotation
+
+`POST /api/v1/tenants/current/keys/rotate` → `201 TenantKeyOut` (owner only). The response has `version`, `algorithm`, `kek_id`, `status` and timestamps. Wrapped key material is never returned. Retired versions remain listed for decryption.
+
+## Permission reference
+
+| Permission | Owner | Admin | Analyst | Reviewer | Auditor |
+| --- | --- | --- | --- | --- | --- |
+| `tenant.read` | yes | yes | yes | yes | yes |
+| `tenant.key.rotate` | yes | – | – | – | – |
+| `member.read` | yes | yes | yes | yes | yes |
+| `member.invite` | yes | yes | – | – | – |
+| `member.update` | yes | yes | – | – | – |
+| `audit.read` | yes | yes | – | – | yes |
+| `audit.verify` | yes | yes | – | – | yes |
+
+`tenant.update` is defined in code for future organisation settings but no endpoint exposes it in Phase 1.
+
+## Audit action names (Phase 1)
+
+`tenant.provisioned`, `tenant.key_rotated`, `auth.registration_completed`, `auth.login_succeeded`, `auth.login_failed`, `auth.mfa_challenge_issued`, `auth.mfa_failed`, `auth.mfa_enrollment_started`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.refresh_reuse_detected`, `auth.refresh_failed`, `auth.token_refreshed`, `auth.logout`, `auth.session_revoked`, `authz.denied`, `member.invited`, `member.joined`, `member.updated`.
+
+Audit `details` never include passwords, raw tokens, MFA secrets or recovery codes.
+
+## Selected error codes
+
+| HTTP | Code | Meaning |
+| --- | --- | --- |
+| 400 | `invitation.invalid` | Invitation token unknown, expired, revoked or used |
+| 400 | `auth.mfa_disable_failed` | Wrong password or code when disabling MFA |
+| 401 | `auth.invalid_credentials` | Generic sign-in failure (unknown account, wrong password, locked or inactive membership) |
+| 401 | `auth.invalid_token` | Access token invalid, expired or session revoked |
+| 401 | `auth.invalid_refresh` | Refresh cookie missing, expired or session inactive |
+| 401 | `auth.refresh_reuse` | Previously used refresh token replayed; session revoked |
+| 401 | `auth.mfa_invalid` | Expired MFA challenge or invalid/replayed code |
+| 403 | `authz.denied` | Role lacks the required permission; denial is audited |
+| 403 | `security.csrf_failed` | Cookie-authenticated unsafe request missing/mismatched CSRF header |
+| 403 | `security.origin_denied` | `Origin` not in the allowlist |
+| 409 | `member.owner_locked` | Owner membership cannot be changed in Phase 1 |
+| 409 | `member.self_change` | Actor tried to change their own membership |
+| 409 | `invitation.pending_exists` | An active invitation already exists for the email |
+| 409 | `tenant.slug_taken`, `account.email_taken` | Registration uniqueness conflict |
+| 422 | `password.weak` | Password policy rejection |
+| 422 | `request.validation_failed` | Schema validation failure; details list field and reason without values |
+| 429 | `rate_limit.exceeded` | Limit exceeded; see `Retry-After` |
+| 503 | `rate_limiter.unavailable` | Redis unavailable; request rejected to fail closed |
+
+## Future API surface (not implemented)
+
+Phase 2+ will add `/evidence`, `/cases`, `/indicators`, `/transactions`, `/campaigns`, `/models` and `/exchange` resources under separate versioning decisions. TAXII 2.1 collections and STIX 2.1 object endpoints belong to Phase 7. Do not design clients against non-existent paths.

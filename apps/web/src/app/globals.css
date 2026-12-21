@@ -1,0 +1,120 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-paper text-ink antialiased;
+    font-feature-settings: "kern" 1, "liga" 1, "cv11" 1;
+  }
+
+  ::selection {
+    @apply bg-teal-100 text-ink-900;
+  }
+
+  :focus-visible {
+    outline: 2px solid #14746f;
+    outline-offset: 2px;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex min-h-[38px] items-center justify-center gap-2 rounded-md border px-3.5 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-primary {
+    @apply border-teal-700 bg-teal-700 text-white hover:border-teal-800 hover:bg-teal-800;
+  }
+
+  .btn-secondary {
+    @apply border-paper-300 bg-white text-ink hover:border-ink-500 hover:bg-paper-50;
+  }
+
+  .btn-danger {
+    @apply border-signal-red bg-signal-red text-white hover:brightness-90;
+  }
+
+  .btn-ghost {
+    @apply border-transparent bg-transparent text-ink-600 hover:bg-paper-200 hover:text-ink;
+  }
+
+  .btn-sm {
+    @apply min-h-[30px] px-2.5 py-1 text-xs;
+  }
+
+  .input {
+    @apply block w-full rounded-md border border-paper-300 bg-white px-3 py-2 text-sm text-ink shadow-sm placeholder:text-ink-500/60 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20 disabled:cursor-not-allowed disabled:bg-paper-100;
+  }
+
+  .label {
+    @apply mb-1.5 block text-xs font-semibold uppercase tracking-[0.12em] text-ink-600;
+  }
+
+  .card {
+    @apply rounded-lg border border-paper-300 bg-paper-50 shadow-[0_1px_0_rgba(18,32,51,0.04)];
+  }
+
+  .eyebrow {
+    @apply font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-teal-700;
+  }
+
+  .pill {
+    @apply inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tracking-wide;
+  }
+
+  .data-table {
+    @apply w-full border-collapse text-left text-sm;
+  }
+
+  .data-table th {
+    @apply whitespace-nowrap border-b border-paper-300 bg-paper-100/70 px-4 py-2.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-ink-600;
+  }
+
+  .data-table td {
+    @apply border-b border-paper-200 px-4 py-3 align-top text-ink-700;
+  }
+
+  .data-table tbody tr:hover {
+    @apply bg-teal-50/40;
+  }
+
+  .link {
+    @apply font-semibold text-teal-700 underline decoration-teal-500/40 underline-offset-4 hover:text-teal-800 hover:decoration-teal-700;
+  }
+
+  .field-hint {
+    @apply mt-1.5 text-xs leading-5 text-ink-500;
+  }
+
+  .field-error {
+    @apply mt-1.5 text-xs font-medium leading-5 text-signal-red;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

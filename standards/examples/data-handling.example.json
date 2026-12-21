@@ -1,0 +1,12 @@
+{
+  "classification": "confidential",
+  "allowed_jurisdictions": ["IN"],
+  "purpose": "investigation",
+  "lawful_basis": "Synthetic dataset created for schema validation. No real personal data is present.",
+  "retention_days": 365,
+  "sharing": "none",
+  "personal_data": false,
+  "financial_data": false,
+  "allowed_roles": ["owner", "admin", "analyst", "reviewer", "auditor"],
+  "restrictions": ["Synthetic example only. Not derived from a real incident."]
+}

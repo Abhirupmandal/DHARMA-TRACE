@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dharma-trace:schema:data-handling:0.1.0",
+  "title": "DHARMA TRACE data-handling metadata (draft 0.1.0)",
+  "description": "Handling constraints that travel with an evidence package or intelligence object. These constraints are policy metadata; enforcing them requires the access-control and exchange layers.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "classification",
+    "allowed_jurisdictions",
+    "purpose",
+    "lawful_basis",
+    "retention_days",
+    "sharing",
+    "personal_data",
+    "financial_data",
+    "allowed_roles",
+    "restrictions"
+  ],
+  "properties": {
+    "classification": {
+      "enum": ["public", "internal", "confidential", "restricted", "financial_restricted"]
+    },
+    "allowed_jurisdictions": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[A-Z]{2}$" },
+      "description": "ISO 3166-1 alpha-2 codes of jurisdictions where processing is permitted."
+    },
+    "purpose": {
+      "enum": ["investigation", "research", "exchange", "audit"]
+    },
+    "lawful_basis": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 300,
+      "description": "Short reference to the lawful basis or synthetic-data basis for processing. Do not place case secrets here."
+    },
+    "retention_days": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 36500
+    },
+    "sharing": {
+      "enum": ["none", "case_scoped", "policy_controlled"],
+      "description": "Default exchange rule. Cross-tenant sharing is never implicit."
+    },
+    "personal_data": { "type": "boolean" },
+    "financial_data": { "type": "boolean" },
+    "allowed_roles": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "enum": ["owner", "admin", "analyst", "reviewer", "auditor"] }
+    },
+    "restrictions": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 3, "maxLength": 300 },
+      "description": "Human-readable handling caveats that must remain attached to the record."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "classification": { "const": "financial_restricted" } },
+        "required": ["classification"]
+      },
+      "then": {
+        "properties": {
+          "financial_data": { "const": true },
+          "sharing": { "enum": ["none", "case_scoped"] }
+        },
+        "required": ["financial_data"]
+      }
+    }
+  ]
+}
