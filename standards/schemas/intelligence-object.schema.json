@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:dharma-trace:schema:intelligence-object:0.1.0",
+  "title": "DHARMA TRACE intelligence object (draft 0.1.0)",
+  "description": "Envelope for a STIX 2.1 object with explicit epistemic kind, provenance, confidence and handling. It must not be used to assert criminal identity or guilt.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "kind",
+    "stix_object",
+    "provenance",
+    "confidence",
+    "verification_state",
+    "handling",
+    "jurisdiction",
+    "created_at",
+    "assertion_limits"
+  ],
+  "properties": {
+    "schema_version": { "const": "0.1.0" },
+    "id": {
+      "type": "string",
+      "pattern": "^dt:intel:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "kind": {
+      "enum": ["observed", "inferred", "hypothesis", "assessment"],
+      "description": "Observed means directly recorded from a source. Inferred and hypothesis require human review."
+    },
+    "stix_object": {
+      "type": "object",
+      "required": ["type", "id", "spec_version", "created", "modified"],
+      "properties": {
+        "type": { "type": "string", "pattern": "^([a-z][a-z0-9-]*|x_[a-z0-9-]+)$" },
+        "id": {
+          "type": "string",
+          "pattern": "^([a-z][a-z0-9-]*|x_[a-z0-9-]+)--[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+        },
+        "spec_version": { "const": "2.1" },
+        "created": { "type": "string", "format": "date-time" },
+        "modified": { "type": "string", "format": "date-time" }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "required": ["entity", "activity", "agent", "wasGeneratedBy", "wasAttributedTo"],
+      "properties": {
+        "prefix": { "type": "object" },
+        "entity": { "type": "object", "minProperties": 1 },
+        "activity": { "type": "object", "minProperties": 1 },
+        "agent": { "type": "object", "minProperties": 1 },
+        "wasGeneratedBy": { "type": "object", "minProperties": 1 },
+        "wasAttributedTo": { "type": "object", "minProperties": 1 },
+        "used": { "type": "object" },
+        "wasDerivedFrom": { "type": "object" }
+      }
+    },
+    "confidence": { "$ref": "urn:dharma-trace:schema:confidence-semantics:0.1.0" },
+    "verification_state": {
+      "enum": ["unverified", "machine_checked", "pending_review", "analyst_reviewed", "disputed", "retracted"]
+    },
+    "handling": { "$ref": "urn:dharma-trace:schema:data-handling:0.1.0" },
+    "jurisdiction": { "type": "string", "pattern": "^[A-Z]{2}$" },
+    "created_at": { "type": "string", "format": "date-time" },
+    "assertion_limits": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 8, "maxLength": 500 },
+      "description": "What this object does not establish. At least one limit is mandatory."
+    },
+    "human_review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": {
+          "enum": ["not_required", "pending", "confirmed", "rejected", "needs_more_evidence"]
+        },
+        "reviewer_ref": { "type": ["string", "null"], "minLength": 3, "maxLength": 200 },
+        "reviewed_at": { "type": ["string", "null"], "format": "date-time" },
+        "notes": { "type": ["string", "null"], "maxLength": 1000 }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "kind": { "enum": ["inferred", "hypothesis"] } },
+        "required": ["kind"]
+      },
+      "then": {
+        "required": ["human_review"],
+        "properties": {
+          "human_review": {
+            "properties": {
+              "status": { "enum": ["pending", "confirmed", "rejected", "needs_more_evidence"] }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "verification_state": { "const": "analyst_reviewed" } },
+        "required": ["verification_state"]
+      },
+      "then": {
+        "required": ["human_review"],
+        "properties": {
+          "human_review": {
+            "required": ["reviewer_ref", "reviewed_at"],
+            "properties": {
+              "reviewer_ref": { "type": "string", "minLength": 3 },
+              "reviewed_at": { "type": "string", "format": "date-time" }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
