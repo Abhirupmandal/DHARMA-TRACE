@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     secure_cookies: bool = False
     rate_limit_enabled: bool = True
     max_request_bytes: int = Field(default=1_048_576, ge=1024, le=10_485_760)
+    evidence_max_bytes: int = Field(default=10_485_760, ge=1, le=104_857_600)
+    evidence_storage_root: str = "./.evidence-store"
     log_level: str = "INFO"
 
     @field_validator("jwt_secret")

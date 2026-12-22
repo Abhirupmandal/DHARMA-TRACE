@@ -268,6 +268,7 @@ class EvidenceIngestRequest(StrictModel):
     title: str = Field(min_length=1, max_length=200)
     content_type: str = Field(min_length=1, max_length=120)
     handling_classification: str | None = Field(default=None, max_length=64)
+    case_reference: str | None = Field(default=None, max_length=120)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -283,6 +284,7 @@ class EvidenceRecordOut(StrictModel):
     original_preserved: bool
     status: str
     handling_classification: str | None
+    case_reference: str | None
     metadata: dict[str, Any]
     created_by_user_id: uuid.UUID | None
     created_at: datetime
@@ -298,5 +300,13 @@ class EvidenceVerifyResponse(StrictModel):
     evidence_id: uuid.UUID
     digest_matches: bool
     stored_digest: str
-    computed_digest: str
+    computed_digest: str | None
     original_preserved: bool
+    failure_reason: str | None = None
+    custody_event_id: uuid.UUID
+    verified_at: datetime
+
+
+class EvidenceListResponse(StrictModel):
+    items: list[EvidenceRecordOut]
+    has_more: bool

@@ -7,6 +7,7 @@ import pytest
 from conftest import register_org
 from sqlalchemy import select
 
+from dharma_trace.errors import AppError
 from dharma_trace.models import EvidenceCustodyEvent, EvidenceRecord
 from dharma_trace.services.evidence import ingest_evidence, verify_evidence
 from dharma_trace.storage.evidence_store import LocalEncryptedEvidenceStore
@@ -56,21 +57,18 @@ def test_evidence_ingest_and_verify(client, db_session, settings, evidence_store
     assert custody.event_type.value == "ingested"
     assert custody.evidence_id == record.id
 
-    matches, stored, computed = verify_evidence(
+    result = verify_evidence(
         db_session, settings, evidence_store, tenant_id=tenant_id, evidence_id=record.id
     )
-    assert matches is True
-    assert stored == _sha256(data)
-    assert computed == _sha256(data)
-
-    # Provenance: verify_evidence decrypts and confirms digest; original preserved flag set
-    assert record.original_preserved is True
+    assert result.digest_matches is True
+    assert result.failure_reason is None
+    assert result.stored_digest == _sha256(data)
+    assert result.computed_digest == _sha256(data)
+    assert result.original_preserved is True
 
 
 def test_evidence_empty_data_raises(client, db_session, settings, evidence_store):
     tenant_id, user_id = _setup_tenant(client, db_session)
-
-    from dharma_trace.errors import AppError
 
     with pytest.raises(AppError) as exc_info:
         ingest_evidence(
@@ -139,9 +137,7 @@ def test_evidence_duplicate_digest_rejected(client, db_session, settings, eviden
     )
     db_session.commit()
 
-    from sqlalchemy.exc import IntegrityError
-
-    with pytest.raises(IntegrityError):
+    with pytest.raises(AppError) as exc_info:
         ingest_evidence(
             db_session,
             settings,
@@ -152,7 +148,7 @@ def test_evidence_duplicate_digest_rejected(client, db_session, settings, eviden
             title="Second",
             content_type="text/plain",
         )
-        db_session.commit()
+    assert exc_info.value.code == "evidence.duplicate"
     db_session.rollback()
 
 
@@ -196,16 +192,18 @@ def test_evidence_tenant_isolation_db(client, db_session, settings, evidence_sto
     from dharma_trace.db import set_tenant_context
 
     set_tenant_context(db_session, tenant_a)
-    a_records = list(db_session.scalars(select(EvidenceRecord).where(EvidenceRecord.tenant_id == tenant_a)))
+    a_records = list(
+        db_session.scalars(select(EvidenceRecord).where(EvidenceRecord.tenant_id == tenant_a))
+    )
     assert len(a_records) == 1
     assert a_records[0].id == record_a.id
 
     set_tenant_context(db_session, tenant_b)
-    b_records = list(db_session.scalars(select(EvidenceRecord).where(EvidenceRecord.tenant_id == tenant_b)))
+    b_records = list(
+        db_session.scalars(select(EvidenceRecord).where(EvidenceRecord.tenant_id == tenant_b))
+    )
     assert len(b_records) == 1
     assert b_records[0].id == record_b.id
-
-    from dharma_trace.errors import AppError
 
     with pytest.raises(AppError):
         verify_evidence(
@@ -217,7 +215,7 @@ def test_evidence_custody_event_recorded(client, db_session, settings, evidence_
     tenant_id, user_id = _setup_tenant(client, db_session)
 
     data = b"Custody event test"
-    record, custody = ingest_evidence(
+    record, _ = ingest_evidence(
         db_session,
         settings,
         evidence_store,
@@ -239,7 +237,9 @@ def test_evidence_custody_event_recorded(client, db_session, settings, evidence_
     assert row.details["sha256"] == _sha256(data)
 
 
-def test_evidence_sha256_integrity_after_reencryption(client, db_session, settings, evidence_store):
+def test_evidence_sha256_integrity_after_reencryption(
+    client, db_session, settings, evidence_store
+):
     tenant_id, user_id = _setup_tenant(client, db_session)
 
     original = b"Integrity verification test data " + b"x" * 1000
@@ -259,18 +259,16 @@ def test_evidence_sha256_integrity_after_reencryption(client, db_session, settin
 
     assert record.sha256_digest == expected_digest
 
-    matches, stored, computed = verify_evidence(
+    result = verify_evidence(
         db_session, settings, evidence_store, tenant_id=tenant_id, evidence_id=record.id
     )
-    assert matches is True
-    assert stored == expected_digest
-    assert computed == expected_digest
+    assert result.digest_matches is True
+    assert result.stored_digest == expected_digest
+    assert result.computed_digest == expected_digest
 
 
 def test_evidence_verify_nonexistent_returns_404(client, db_session, settings, evidence_store):
     tenant_id, _ = _setup_tenant(client, db_session)
-
-    from dharma_trace.errors import AppError
 
     with pytest.raises(AppError) as exc_info:
         verify_evidence(

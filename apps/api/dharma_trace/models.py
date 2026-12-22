@@ -326,6 +326,7 @@ class EvidenceRecord(Base):
     )
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     handling_classification: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    case_reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

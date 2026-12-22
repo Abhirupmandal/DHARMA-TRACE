@@ -1,8 +1,8 @@
-# DHARMA TRACE API — Phase 1 Contract
+# DHARMA TRACE API — Phase 1 and Phase 2 Evidence Contract
 
 Base URL (local): `http://localhost:8000`. Machine-readable OpenAPI: `GET /api/v1/openapi.json`; interactive docs: `GET /api/docs`.
 
-All endpoints below are Phase 1 only. Evidence, intelligence, financial, campaign, AI and exchange endpoints do not exist yet.
+Phase 1 identity, security and tenant-isolation endpoints are listed first. Phase 2 adds the evidence endpoints described in the Evidence section. Case management, intelligence, financial, campaign, AI and exchange endpoints do not exist yet.
 
 ## Conventions
 
@@ -70,6 +70,10 @@ Rate limits use a fixed window keyed by client IP (and by tenant + email hash fo
 | PATCH | `/api/v1/members/{user_id}` | `member.update` | Change non-owner member role and/or status |
 | GET | `/api/v1/audit-events` | `audit.read` | Page and filter the workspace audit chain |
 | GET | `/api/v1/audit-events/verify` | `audit.verify` | Recompute the full workspace chain |
+| POST | `/api/v1/evidence` | `evidence.ingest` | Ingest one evidence file (multipart upload) |
+| GET | `/api/v1/evidence` | `evidence.read` | List evidence metadata for the tenant |
+| GET | `/api/v1/evidence/{evidence_id}` | `evidence.read` | Read one evidence metadata record |
+| POST | `/api/v1/evidence/{evidence_id}/verify` | `evidence.verify` | Decrypt and re-check the stored SHA-256 digest |
 
 ## Selected request and response examples
 
@@ -222,6 +226,77 @@ Audit `details` never include passwords, raw tokens, MFA secrets or recovery cod
 | 429 | `rate_limit.exceeded` | Limit exceeded; see `Retry-After` |
 | 503 | `rate_limiter.unavailable` | Redis unavailable; request rejected to fail closed |
 
+## Evidence (Phase 2 / DT-031)
+
+Evidence originals are uploaded as `multipart/form-data`. The server computes SHA-256 over the received bytes; a client-supplied digest is never accepted or trusted. The plaintext is encrypted with the tenant's active DEK and written to the tenant-isolated object store. Only metadata is stored in PostgreSQL; file bytes are never returned by ordinary metadata endpoints.
+
+### Ingest evidence
+
+`POST /api/v1/evidence` (cookie session + CSRF, or bearer) → `201 EvidenceIngestResponse`
+
+Form fields:
+
+- `file` (required): the evidence original.
+- `title` (required, 1–200 chars).
+- `content_type` (required, 1–120 chars): declared content type. It is stored as metadata and is not trusted for content decisions.
+- `handling_classification` (optional, ≤64 chars).
+- `case_reference` (optional, ≤120 chars): case identifier supplied by the caller.
+- `metadata` (optional): JSON object encoded as a string.
+
+Limits: file size is capped by `DHARMA_EVIDENCE_MAX_BYTES` (default 10 MiB). Empty files return `400 evidence.empty`; oversized files return `413 evidence.too_large`. Duplicate content (same SHA-256 digest) within one tenant returns `409 evidence.duplicate`. The response contains the evidence metadata and `custody_event_id`. The ingest writes an `INGESTED` custody event and an `evidence.ingested` audit event in the same transaction.
+
+### List and read evidence metadata
+
+`GET /api/v1/evidence?limit=50` → `200 { "items": [EvidenceRecordOut...], "has_more": false }`
+
+`GET /api/v1/evidence/{evidence_id}` → `200 EvidenceRecordOut`
+
+Both return metadata only: id, tenant id, title, content type, size, SHA-256 digest, opaque storage URI, key version, `original_preserved`, status, handling classification, case reference, metadata and timestamps. Responses never include file content or cancellable download links. Cross-tenant identifiers return `404 evidence.not_found`.
+
+### Verify evidence
+
+`POST /api/v1/evidence/{evidence_id}/verify` → `200 EvidenceVerifyResponse`
+
+The API re-reads the stored encrypted object, decrypts it with the key version recorded at ingest, recomputes SHA-256 and compares it with the stored digest. Verification always records a `VERIFIED` custody event and an `evidence.verified` audit event (outcome `success` or `failure`). Failure reasons are coarse codes: `object_missing`, `decrypt_failed`, `digest_mismatch`; they never include file content.
+
+```json
+{
+  "evidence_id": "…",
+  "digest_matches": true,
+  "stored_digest": "…",
+  "computed_digest": "…",
+  "original_preserved": true,
+  "failure_reason": null,
+  "custody_event_id": "…",
+  "verified_at": "2026-12-22T00:00:00+00:00"
+}
+```
+
+### Original preservation
+
+- Originals are written with exclusive create; an existing evidence object can never be overwritten through the store or the API.
+- Analysis copies use a separate `tenant-analysis://` namespace and purpose (`evidence-analysis`) and never modify the original.
+- A failed ingest deletes the stored ciphertext before returning the error, so no misleading evidence record or orphan object remains.
+- Duplicate uploads respect the `(tenant_id, sha256_digest)` unique constraint.
+
+### Evidence permissions and error codes
+
+| Permission | Owner | Admin | Analyst | Reviewer | Auditor |
+| --- | --- | --- | --- | --- | --- |
+| `evidence.read` | yes | yes | yes | yes | yes |
+| `evidence.ingest` | yes | yes | yes | – | – |
+| `evidence.verify` | yes | yes | – | yes | yes |
+
+| HTTP | Code | Meaning |
+| --- | --- | --- |
+| 400 | `evidence.empty` | Uploaded file is empty |
+| 400 | `evidence.invalid_metadata` | `metadata` form field is not a JSON object |
+| 404 | `evidence.not_found` | Evidence record missing or outside tenant scope |
+| 409 | `evidence.duplicate` | Same SHA-256 digest already exists for this tenant |
+| 413 | `evidence.too_large` | File exceeds `DHARMA_EVIDENCE_MAX_BYTES` |
+| 500 | `evidence.storage_failed` | Object store refused or failed the write |
+| 500 | `tenant.key_unavailable` | The tenant DEK could not be unwrapped |
+
 ## Future API surface (not implemented)
 
-Phase 2+ will add `/evidence`, `/cases`, `/indicators`, `/transactions`, `/campaigns`, `/models` and `/exchange` resources under separate versioning decisions. TAXII 2.1 collections and STIX 2.1 object endpoints belong to Phase 7. Do not design clients against non-existent paths.
+Case management (`/cases`), intelligence (`/indicators`), financial (`/transactions`), campaign (`/campaigns`), AI (`/models`) and exchange (`/exchange`) resources remain future work. TAXII 2.1 collections and STIX 2.1 object endpoints belong to Phase 7. Do not design clients against non-existent paths.

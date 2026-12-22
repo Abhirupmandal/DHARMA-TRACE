@@ -28,6 +28,8 @@ def build_test_settings(tmp_path) -> Settings:
         mfa_key=MFA_SECRET_KEY,
         rate_limit_enabled=True,
         secure_cookies=False,
+        evidence_storage_root=(tmp_path / "evidence-store").as_posix(),
+        evidence_max_bytes=1_048_576,
         cors_origins=["http://localhost:3000"],
         allowed_hosts=["testserver", "localhost"],
         log_level="WARNING",

@@ -64,11 +64,18 @@ def register_middleware(app: FastAPI, settings: Settings) -> None:
             else:
                 raw_length = request.headers.get("content-length")
                 if raw_length is not None:
+                    request_limit = settings.max_request_bytes
+                    evidence_path = f"{settings.api_v1_prefix.rstrip('/')}/evidence"
+                    if request.method == "POST" and path == evidence_path:
+                        # Allow multipart overhead on top of the evidence file limit.
+                        request_limit = max(
+                            request_limit, settings.evidence_max_bytes + 65_536
+                        )
                     try:
                         length = int(raw_length)
                     except ValueError:
-                        length = settings.max_request_bytes + 1
-                    if length > settings.max_request_bytes:
+                        length = request_limit + 1
+                    if length > request_limit:
                         response = JSONResponse(
                             status_code=413,
                             content=error_payload(

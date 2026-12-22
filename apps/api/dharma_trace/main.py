@@ -14,10 +14,11 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import __version__
 from .api import middleware
 from .api.rate_limit import build_rate_limiter
-from .api.routers import audit, auth, health, members, tenants
+from .api.routers import audit, auth, evidence, health, members, tenants
 from .config import Settings, get_settings
 from .db import build_engine, build_session_factory
 from .errors import AppError
+from .storage.evidence_store import LocalEncryptedEvidenceStore
 
 logger = logging.getLogger("dharma_trace")
 
@@ -57,6 +58,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.session_factory = session_factory
     app.state.rate_limiter = limiter
+    app.state.evidence_store = LocalEncryptedEvidenceStore(settings.evidence_storage_root)
 
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
     app.add_middleware(
@@ -75,6 +77,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(tenants.router, prefix=prefix)
     app.include_router(members.router, prefix=prefix)
     app.include_router(audit.router, prefix=prefix)
+    app.include_router(evidence.router, prefix=prefix)
 
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:

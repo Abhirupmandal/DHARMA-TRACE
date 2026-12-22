@@ -1,6 +1,6 @@
 # ADR 0005 — Evidence ingestion and storage interfaces (Phase 2)
 
-**Status:** Proposed (Phase 2 design, December 2026)
+**Status:** Accepted (Phase 2 implementation, December 2026; updated for DT-031)
 
 ## Context
 
@@ -59,6 +59,16 @@ leak across tenants or bypass the Phase 1 key wrapping.
 - Retired DEK versions remain available for decryption, so evidence ingested
   under an old key version stays readable after rotation. Re-encryption of old
   evidence is deferred to a later phase.
+
+## DT-031 implementation notes
+
+- **Original immutability.** `LocalEncryptedEvidenceStore.put` writes originals with exclusive create (`O_CREAT | O_EXCL`). A second write to an existing URI raises `FileExistsError`; the API never exposes an overwrite or update path for evidence bytes.
+- **Verification records events.** Verification now always appends a `VERIFIED` custody event and an `evidence.verified` audit event (success or failure), with a timestamp and coarse failure reason (`object_missing`, `decrypt_failed`, `digest_mismatch`). Failure reasons never include file content.
+- **Analysis copies are separate.** Derived analysis copies are written to a `tenant-analysis://<tenant_id>/evidence/<evidence_id>/analysis/<copy_id>` namespace with the `evidence-analysis` purpose. Creating a copy reads and integrity-checks the original first and never modifies it.
+- **Limits and duplicate handling.** Evidence uploads are bounded by `DHARMA_EVIDENCE_MAX_BYTES` (default 10 MiB) and checked again at the middleware request-size guard for the ingest path. Duplicate `(tenant_id, sha256_digest)` uploads return `409 evidence.duplicate`; on any ingest failure the stored ciphertext is deleted so no misleading record remains.
+- **Case association.** `evidence_records.case_reference` is an optional tenant-scoped string until case management (DT-033) provides a case table. It is metadata only, not a foreign key yet.
+- **API endpoints.** `POST /evidence`, `GET /evidence`, `GET /evidence/{id}` and `POST /evidence/{id}/verify`; see `docs/API.md`. Multipart upload requires the `python-multipart` package.
+- **Known limitations.** The filesystem store is for development and tests, not production object storage. Local storage has no cross-process locking beyond exclusive create. Verification does not yet produce a signed verification receipt (deferred).
 
 ## Alternatives considered
 
