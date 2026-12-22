@@ -41,7 +41,6 @@ services:
     environment:
       DHARMA_DATABASE_URL: postgresql+psycopg://dharma_app:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-dharma_trace}
       DHARMA_REDIS_URL: redis://redis:6379/0
-      DHARMA_SECURE_COOKIES: 'true'
       DHARMA_ALLOWED_HOSTS: '["localhost","127.0.0.1","api"]'
       DHARMA_CORS_ORIGINS: '["http://localhost:3000"]'
     command: >
