@@ -24,7 +24,7 @@ from ..schemas import EvidenceRecordOut, EvidenceVerifyResponse
 from ..security.crypto import SecretBox
 from ..services.audit import RequestMeta, append_audit_event
 from ..services.tenants import get_active_key, key_manager
-from ..storage.evidence_store import EvidenceObjectStore, storage_uri_for
+from ..storage.evidence_store import EvidenceIntegrityError, EvidenceObjectStore, storage_uri_for
 
 
 @dataclass(frozen=True)
@@ -143,6 +143,25 @@ def ingest_evidence(
     except Exception as exc:
         raise AppError(500, "evidence.storage_failed", "Unable to store evidence original") from exc
 
+    # Read back and decrypt the stored object before committing any metadata.
+    # This proves the original is preserved and matches the computed digest.
+    try:
+        stored_ciphertext = store.get(tenant_id=tenant_id, storage_uri=uri)
+        stored_plaintext = SecretBox(dek).decrypt(
+            stored_ciphertext,
+            purpose="evidence",
+            subject=f"{tenant_id}:{evidence_id}:{key_row.version}",
+        )
+        if _sha256(stored_plaintext) != digest:
+            raise ValueError("Stored evidence digest mismatch")
+    except Exception as exc:
+        _delete_stored_object(store, tenant_id=tenant_id, storage_uri=uri)
+        raise AppError(
+            500,
+            "evidence.integrity_check_failed",
+            "Stored evidence original failed integrity verification",
+        ) from exc
+
     try:
         record = EvidenceRecord(
             id=evidence_id,
@@ -247,24 +266,29 @@ def verify_evidence(
     computed: str | None = None
     matches = False
     failure_reason: str | None = None
-    try:
-        ciphertext = store.get(tenant_id=tenant_id, storage_uri=record.storage_uri)
-    except FileNotFoundError:
-        failure_reason = "object_missing"
+    if not record.original_preserved:
+        failure_reason = "original_not_preserved"
     else:
         try:
-            plaintext = SecretBox(dek).decrypt(
-                ciphertext,
-                purpose="evidence",
-                subject=f"{tenant_id}:{evidence_id}:{key_row.version}",
-            )
-        except ValueError:
-            failure_reason = "decrypt_failed"
+            ciphertext = store.get(tenant_id=tenant_id, storage_uri=record.storage_uri)
+        except FileNotFoundError:
+            failure_reason = "object_missing"
+        except EvidenceIntegrityError:
+            failure_reason = "object_tampered"
         else:
-            computed = _sha256(plaintext)
-            matches = computed == record.sha256_digest
-            if not matches:
-                failure_reason = "digest_mismatch"
+            try:
+                plaintext = SecretBox(dek).decrypt(
+                    ciphertext,
+                    purpose="evidence",
+                    subject=f"{tenant_id}:{evidence_id}:{key_row.version}",
+                )
+            except ValueError:
+                failure_reason = "decrypt_failed"
+            else:
+                computed = _sha256(plaintext)
+                matches = computed == record.sha256_digest
+                if not matches:
+                    failure_reason = "digest_mismatch"
 
     verified_at = utcnow()
     details = {

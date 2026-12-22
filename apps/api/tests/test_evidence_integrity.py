@@ -124,6 +124,35 @@ def test_tampered_evidence_detected(client, db_session, settings, app):
     record = response.json()["evidence"]
     evidence_id = uuid.UUID(record["id"])
 
+    store = app.state.evidence_store
+    path = store._root / str(tenant_id) / f"{evidence_id}.bin"
+    path.write_bytes(b"raw tampered bytes that break the manifest")
+
+    verify = client.post(
+        f"/api/v1/evidence/{record['id']}/verify", headers=csrf_headers(client)
+    )
+    assert verify.status_code == 200
+    body = verify.json()
+    assert body["digest_matches"] is False
+    assert body["failure_reason"] == "object_tampered"
+    assert body["stored_digest"] == hashlib.sha256(data).hexdigest()
+    assert body["computed_digest"] is None
+
+    events = client.get("/api/v1/audit-events", params={"action": "evidence.verified"}).json()[
+        "items"
+    ]
+    assert events[0]["outcome"] == "failure"
+    assert events[0]["details"]["failure_reason"] == "object_tampered"
+
+
+def test_plaintext_digest_mismatch_detected(client, db_session, settings, app, monkeypatch):
+    tenant_id, _ = _register(client)
+    data = b"original synthetic evidence"
+    response = _upload(client, data)
+    assert response.status_code == 201
+    record = response.json()["evidence"]
+    evidence_id = uuid.UUID(record["id"])
+
     key = db_session.scalar(
         select(TenantKey).where(
             TenantKey.tenant_id == tenant_id,
@@ -140,10 +169,23 @@ def test_tampered_evidence_detected(client, db_session, settings, app):
         purpose="evidence",
         subject=f"{tenant_id}:{evidence_id}:{key.version}",
     )
-    store = app.state.evidence_store
-    path = store._root / str(tenant_id) / f"{evidence_id}.bin"
-    path.write_bytes(ciphertext)
 
+    class _BypassManifestStore:
+        def __init__(self, real_store, payload):
+            self._real_store = real_store
+            self._payload = payload
+
+        def get(self, *, tenant_id, storage_uri):
+            return self._payload
+
+        def __getattr__(self, name):
+            return getattr(self._real_store, name)
+
+    monkeypatch.setattr(
+        app.state,
+        "evidence_store",
+        _BypassManifestStore(app.state.evidence_store, ciphertext),
+    )
     verify = client.post(
         f"/api/v1/evidence/{record['id']}/verify", headers=csrf_headers(client)
     )
@@ -154,12 +196,6 @@ def test_tampered_evidence_detected(client, db_session, settings, app):
     assert body["stored_digest"] == hashlib.sha256(data).hexdigest()
     assert body["computed_digest"] == hashlib.sha256(tampered).hexdigest()
     assert tampered.decode() not in verify.text
-
-    events = client.get("/api/v1/audit-events", params={"action": "evidence.verified"}).json()[
-        "items"
-    ]
-    assert events[0]["outcome"] == "failure"
-    assert events[0]["details"]["failure_reason"] == "digest_mismatch"
 
 
 def test_missing_and_corrupted_evidence_detected(client, db_session, settings, app):
@@ -183,7 +219,21 @@ def test_missing_and_corrupted_evidence_detected(client, db_session, settings, a
     assert second.status_code == 201
     second_record = second.json()["evidence"]
     second_id = uuid.UUID(second_record["id"])
-    (store._root / str(tenant_id) / f"{second_id}.bin").write_bytes(b"not-valid-ciphertext")
+    second_path = store._root / str(tenant_id) / f"{second_id}.bin"
+    garbage = b"not-valid-ciphertext"
+    second_path.write_bytes(garbage)
+    tampered = client.post(
+        f"/api/v1/evidence/{second_record['id']}/verify", headers=csrf_headers(client)
+    )
+    assert tampered.status_code == 200
+    assert tampered.json()["digest_matches"] is False
+    assert tampered.json()["failure_reason"] == "object_tampered"
+    assert tampered.json()["computed_digest"] is None
+
+    # Ciphertext whose manifest matches still fails authenticated decryption.
+    second_path.with_name(f"{second_path.name}.sha256").write_text(
+        hashlib.sha256(garbage).hexdigest(), encoding="ascii"
+    )
     corrupted = client.post(
         f"/api/v1/evidence/{second_record['id']}/verify", headers=csrf_headers(client)
     )
@@ -307,6 +357,57 @@ class _FailingStore:
 
     def exists_analysis_copy(self, **_kwargs):
         return False
+
+
+class _CorruptOnReadStore:
+    def __init__(self):
+        self.deleted = []
+
+    def put(self, *, tenant_id, evidence_id, data):
+        return f"tenant-store://{tenant_id}/evidence/{evidence_id}"
+
+    def get(self, **_kwargs):
+        return b"corrupted after write"
+
+    def exists(self, **_kwargs):
+        return False
+
+    def delete(self, *, tenant_id, storage_uri):
+        self.deleted.append(storage_uri)
+
+    def put_analysis_copy(self, **_kwargs):
+        raise OSError("unused")
+
+    def get_analysis_copy(self, **_kwargs):
+        raise OSError("unused")
+
+    def exists_analysis_copy(self, **_kwargs):
+        return False
+
+
+def test_ingest_rolls_back_when_readback_fails(client, db_session, settings):
+    tenant_id, user_id = _register(client)
+    store = _CorruptOnReadStore()
+    with pytest.raises(AppError) as exc_info:
+        ingest_evidence(
+            db_session,
+            settings,
+            store,
+            tenant_id=tenant_id,
+            actor_user_id=user_id,
+            data=b"readback failure content",
+            title="Readback failure",
+            content_type="text/plain",
+        )
+    assert exc_info.value.code == "evidence.integrity_check_failed"
+    assert len(store.deleted) == 1
+    db_session.expire_all()
+    assert (
+        db_session.scalar(
+            select(EvidenceRecord).where(EvidenceRecord.tenant_id == tenant_id)
+        )
+        is None
+    )
 
 
 def test_storage_failure_leaves_no_evidence_record(client, db_session, settings):

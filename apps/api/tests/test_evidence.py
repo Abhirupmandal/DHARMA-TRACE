@@ -267,6 +267,31 @@ def test_evidence_sha256_integrity_after_reencryption(
     assert result.computed_digest == expected_digest
 
 
+def test_verify_detects_original_not_preserved(client, db_session, settings, evidence_store):
+    tenant_id, user_id = _setup_tenant(client, db_session)
+    record, _ = ingest_evidence(
+        db_session,
+        settings,
+        evidence_store,
+        tenant_id=tenant_id,
+        actor_user_id=user_id,
+        data=b"original preservation flag test",
+        title="Preservation flag",
+        content_type="text/plain",
+    )
+    db_session.commit()
+    record.original_preserved = False
+    db_session.commit()
+
+    result = verify_evidence(
+        db_session, settings, evidence_store, tenant_id=tenant_id, evidence_id=record.id
+    )
+    assert result.digest_matches is False
+    assert result.failure_reason == "original_not_preserved"
+    assert result.computed_digest is None
+    assert result.original_preserved is False
+
+
 def test_evidence_verify_nonexistent_returns_404(client, db_session, settings, evidence_store):
     tenant_id, _ = _setup_tenant(client, db_session)
 

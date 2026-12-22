@@ -26,6 +26,7 @@ from dharma_trace.models import (
 from dharma_trace.security.rbac import ROLE_PERMISSIONS, Permission, has_permission, permissions_for
 from dharma_trace.services.evidence import ingest_evidence
 from dharma_trace.storage.evidence_store import (
+    EvidenceIntegrityError,
     LocalEncryptedEvidenceStore,
     analysis_uri_for,
     storage_uri_for,
@@ -244,6 +245,44 @@ def test_storage_rejects_path_traversal_and_invalid_uris(tmp_path):
         store.get(tenant_id=tenant_id, storage_uri=original_uri)
     with pytest.raises(FileNotFoundError):
         store.get_analysis_copy(tenant_id=tenant_id, storage_uri=analysis_uri)
+
+
+def test_storage_blocks_tampered_and_incomplete_objects(tmp_path):
+    store = LocalEncryptedEvidenceStore(root=tmp_path)
+    tenant_id = uuid.uuid4()
+    evidence_id = uuid.uuid4()
+    uri = store.put(
+        tenant_id=tenant_id,
+        evidence_id=evidence_id,
+        data=b"original encrypted payload",
+    )
+    path = tmp_path / str(tenant_id) / f"{evidence_id}.bin"
+    manifest = path.with_name(f"{path.name}.sha256")
+    assert manifest.is_file()
+
+    path.write_bytes(b"tampered encrypted payload")
+    with pytest.raises(EvidenceIntegrityError):
+        store.get(tenant_id=tenant_id, storage_uri=uri)
+
+    path.write_bytes(b"original encrypted payload")
+    manifest.unlink()
+    with pytest.raises(EvidenceIntegrityError):
+        store.get(tenant_id=tenant_id, storage_uri=uri)
+    assert store.exists(tenant_id=tenant_id, storage_uri=uri) is False
+
+    copy_id = uuid.uuid4()
+    copy_uri = store.put_analysis_copy(
+        tenant_id=tenant_id,
+        evidence_id=evidence_id,
+        copy_id=copy_id,
+        data=b"analysis payload",
+    )
+    copy_path = (
+        tmp_path / str(tenant_id) / "analysis" / str(evidence_id) / f"{copy_id}.bin"
+    )
+    copy_path.write_bytes(b"tampered analysis payload")
+    with pytest.raises(EvidenceIntegrityError):
+        store.get_analysis_copy(tenant_id=tenant_id, storage_uri=copy_uri)
 
 
 def test_provenance_fields_custody_details_and_ciphertext(client, db_session, settings, app):

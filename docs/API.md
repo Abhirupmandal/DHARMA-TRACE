@@ -257,7 +257,7 @@ Both return metadata only: id, tenant id, title, content type, size, SHA-256 dig
 
 `POST /api/v1/evidence/{evidence_id}/verify` → `200 EvidenceVerifyResponse`
 
-The API re-reads the stored encrypted object, decrypts it with the key version recorded at ingest, recomputes SHA-256 and compares it with the stored digest. Verification always records a `VERIFIED` custody event and an `evidence.verified` audit event (outcome `success` or `failure`). Failure reasons are coarse codes: `object_missing`, `decrypt_failed`, `digest_mismatch`; they never include file content.
+The API re-reads the stored encrypted object, decrypts it with the key version recorded at ingest, recomputes SHA-256 and compares it with the stored digest. Verification always records a `VERIFIED` custody event and an `evidence.verified` audit event (outcome `success` or `failure`). Failure reasons are coarse codes: `object_missing`, `object_tampered`, `decrypt_failed`, `digest_mismatch`, `original_not_preserved`; they never include file content. The storage layer also keeps a SHA-256 manifest for every stored object and rejects tampered or incomplete objects on read.
 
 ```json
 {
@@ -295,6 +295,7 @@ The API re-reads the stored encrypted object, decrypts it with the key version r
 | 409 | `evidence.duplicate` | Same SHA-256 digest already exists for this tenant |
 | 413 | `evidence.too_large` | File exceeds `DHARMA_EVIDENCE_MAX_BYTES` |
 | 500 | `evidence.storage_failed` | Object store refused or failed the write |
+| 500 | `evidence.integrity_check_failed` | Read-back verification after ingest failed; no record was kept |
 | 500 | `tenant.key_unavailable` | The tenant DEK could not be unwrapped |
 
 ## Future API surface (not implemented)

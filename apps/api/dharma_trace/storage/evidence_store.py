@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
 import uuid
 from pathlib import Path
@@ -9,6 +11,10 @@ ORIGINAL_SCHEME = "tenant-store"
 ANALYSIS_SCHEME = "tenant-analysis"
 # Backwards-compatible alias used by callers that only handle originals.
 STORAGE_SCHEME = ORIGINAL_SCHEME
+
+
+class EvidenceIntegrityError(ValueError):
+    """Raised when stored bytes do not match their recorded SHA-256 manifest."""
 
 
 def storage_uri_for(tenant_id: uuid.UUID, evidence_id: uuid.UUID) -> str:
@@ -58,11 +64,15 @@ class EvidenceObjectStore(Protocol):
         ...
 
     def get(self, *, tenant_id: uuid.UUID, storage_uri: str) -> bytes:
-        """Return the bytes previously stored under ``storage_uri``."""
+        """Return the bytes previously stored under ``storage_uri``.
+
+        Raises ``EvidenceIntegrityError`` when the stored bytes do not match
+        the SHA-256 manifest recorded when the object was written.
+        """
         ...
 
     def exists(self, *, tenant_id: uuid.UUID, storage_uri: str) -> bool:
-        """Report whether ``storage_uri`` still holds data."""
+        """Report whether ``storage_uri`` still holds a complete object."""
         ...
 
     def delete(self, *, tenant_id: uuid.UUID, storage_uri: str) -> None:
@@ -96,6 +106,10 @@ class LocalEncryptedEvidenceStore:
     the tenant and evidence identifiers, so a tenant can never address another
     tenant's objects through this interface. Originals are written with
     exclusive create so an existing original can never be overwritten.
+
+    Every object has a SHA-256 manifest sidecar written at the same time. Reads
+    verify the stored bytes against the manifest and reject tampered or
+    incomplete objects with ``EvidenceIntegrityError``.
     """
 
     def __init__(self, root: str | os.PathLike[str]) -> None:
@@ -136,6 +150,10 @@ class LocalEncryptedEvidenceStore:
         return self._safe_path(str(tenant_id), "analysis", str(evidence_id), f"{copy_id}.bin")
 
     @staticmethod
+    def _manifest_path(path: Path) -> Path:
+        return path.with_name(f"{path.name}.sha256")
+
+    @staticmethod
     def _write_new(path: Path, data: bytes) -> None:
         """Create ``path`` exclusively and write ``data``. Never overwrites."""
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -154,27 +172,63 @@ class LocalEncryptedEvidenceStore:
             path.unlink(missing_ok=True)
             raise
 
+    @classmethod
+    def _write_with_manifest(cls, path: Path, data: bytes) -> None:
+        """Write data and its SHA-256 manifest. Clean up if manifest fails."""
+        cls._write_new(path, data)
+        manifest = cls._manifest_path(path)
+        digest = hashlib.sha256(data).hexdigest().encode("ascii")
+        try:
+            cls._write_new(manifest, digest)
+        except Exception:
+            path.unlink(missing_ok=True)
+            raise
+
+    @classmethod
+    def _read_verified(cls, path: Path, *, missing_message: str) -> bytes:
+        """Read ``path`` and check its bytes against the stored manifest."""
+        if not path.is_file():
+            raise FileNotFoundError(missing_message)
+        data = path.read_bytes()
+        manifest = cls._manifest_path(path)
+        if not manifest.is_file():
+            raise EvidenceIntegrityError("Stored object integrity manifest is missing")
+        expected = manifest.read_text(encoding="ascii", errors="ignore").strip()
+        actual = hashlib.sha256(data).hexdigest()
+        if not hmac.compare_digest(actual, expected):
+            raise EvidenceIntegrityError("Stored object failed integrity check")
+        return data
+
+    @staticmethod
+    def _object_exists(path: Path) -> bool:
+        manifest = LocalEncryptedEvidenceStore._manifest_path(path)
+        return path.is_file() and manifest.is_file()
+
+    @staticmethod
+    def _delete_object(path: Path) -> None:
+        for target in (path, LocalEncryptedEvidenceStore._manifest_path(path)):
+            try:
+                target.unlink()
+            except FileNotFoundError:
+                pass
+
     def put(self, *, tenant_id: uuid.UUID, evidence_id: uuid.UUID, data: bytes) -> str:
         uri = storage_uri_for(tenant_id, evidence_id)
         path = self._path(tenant_id, uri)
-        self._write_new(path, data)
+        self._write_with_manifest(path, data)
         return uri
 
     def get(self, *, tenant_id: uuid.UUID, storage_uri: str) -> bytes:
         path = self._path(tenant_id, storage_uri)
-        if not path.is_file():
-            raise FileNotFoundError(f"Evidence object not found: {storage_uri}")
-        return path.read_bytes()
+        return self._read_verified(
+            path, missing_message=f"Evidence object not found: {storage_uri}"
+        )
 
     def exists(self, *, tenant_id: uuid.UUID, storage_uri: str) -> bool:
-        return self._path(tenant_id, storage_uri).is_file()
+        return self._object_exists(self._path(tenant_id, storage_uri))
 
     def delete(self, *, tenant_id: uuid.UUID, storage_uri: str) -> None:
-        path = self._path(tenant_id, storage_uri)
-        try:
-            path.unlink()
-        except FileNotFoundError:
-            return
+        self._delete_object(self._path(tenant_id, storage_uri))
 
     def put_analysis_copy(
         self,
@@ -186,14 +240,14 @@ class LocalEncryptedEvidenceStore:
     ) -> str:
         uri = analysis_uri_for(tenant_id, evidence_id, copy_id)
         path = self._analysis_path(tenant_id, uri)
-        self._write_new(path, data)
+        self._write_with_manifest(path, data)
         return uri
 
     def get_analysis_copy(self, *, tenant_id: uuid.UUID, storage_uri: str) -> bytes:
         path = self._analysis_path(tenant_id, storage_uri)
-        if not path.is_file():
-            raise FileNotFoundError(f"Analysis copy not found: {storage_uri}")
-        return path.read_bytes()
+        return self._read_verified(
+            path, missing_message=f"Analysis copy not found: {storage_uri}"
+        )
 
     def exists_analysis_copy(self, *, tenant_id: uuid.UUID, storage_uri: str) -> bool:
-        return self._analysis_path(tenant_id, storage_uri).is_file()
+        return self._object_exists(self._analysis_path(tenant_id, storage_uri))
