@@ -7,7 +7,7 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-E
     DO \$\$
     BEGIN
         IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'dharma_app') THEN
-            CREATE ROLE dharma_app WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT PASSWORD '${POSTGRES_APP_PASSWORD:-dharma_app_secure_password_123!}';
+            CREATE ROLE dharma_app WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT PASSWORD '${POSTGRES_APP_PASSWORD}';
         END IF;
     END
     \$\$;
