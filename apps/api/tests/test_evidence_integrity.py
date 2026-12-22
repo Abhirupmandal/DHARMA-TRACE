@@ -355,8 +355,6 @@ class _FailingStore:
     def get_analysis_copy(self, **_kwargs):
         raise AssertionError("should not read")
 
-    def exists_analysis_copy(self, **_kwargs):
-        return False
 
 
 class _CorruptOnReadStore:
@@ -381,8 +379,6 @@ class _CorruptOnReadStore:
     def get_analysis_copy(self, **_kwargs):
         raise OSError("unused")
 
-    def exists_analysis_copy(self, **_kwargs):
-        return False
 
 
 def test_ingest_rolls_back_when_readback_fails(client, db_session, settings):

@@ -177,4 +177,4 @@ def verify_evidence(
         meta=meta,
     )
     db.commit()
-    return evidence_service.verify_response(result)
+    return EvidenceVerifyResponse.model_validate(result)

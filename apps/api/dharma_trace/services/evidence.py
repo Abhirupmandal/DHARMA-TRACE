@@ -20,20 +20,11 @@ from ..models import (
     EvidenceStatus,
     TenantKey,
 )
-from ..schemas import EvidenceRecordOut, EvidenceVerifyResponse
+from ..schemas import EvidenceRecordOut
 from ..security.crypto import SecretBox
 from ..services.audit import RequestMeta, append_audit_event
 from ..services.tenants import get_active_key, key_manager
 from ..storage.evidence_store import EvidenceIntegrityError, EvidenceObjectStore, storage_uri_for
-
-
-@dataclass(frozen=True)
-class IngestedEvidence:
-    evidence_id: uuid.UUID
-    sha256_digest: str
-    size_bytes: int
-    storage_uri: str
-    key_version: int
 
 
 @dataclass(frozen=True)
@@ -52,6 +43,10 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _original_subject(tenant_id: uuid.UUID, evidence_id: uuid.UUID, version: int) -> str:
+    return f"{tenant_id}:{evidence_id}:{version}"
+
+
 def _delete_stored_object(
     store: EvidenceObjectStore, *, tenant_id: uuid.UUID, storage_uri: str
 ) -> None:
@@ -62,9 +57,7 @@ def _delete_stored_object(
         pass
 
 
-def _tenant_key_for_version(
-    db: Session, *, tenant_id: uuid.UUID, version: int
-) -> TenantKey:
+def _tenant_key_for_version(db: Session, *, tenant_id: uuid.UUID, version: int) -> TenantKey:
     key_row = db.scalar(
         select(TenantKey).where(
             TenantKey.tenant_id == tenant_id, TenantKey.version == version
@@ -73,6 +66,30 @@ def _tenant_key_for_version(
     if key_row is None:
         raise AppError(500, "tenant.key_missing", "Encryption key for this evidence is missing")
     return key_row
+
+
+def _unwrap_tenant_dek(settings: Settings, key_row: TenantKey, tenant_id: uuid.UUID) -> bytes:
+    try:
+        return key_manager(settings).unwrap_dek(
+            key_row.wrapped_dek, tenant_id=tenant_id, version=key_row.version
+        )
+    except ValueError as exc:
+        raise AppError(500, "tenant.key_unavailable", "Unable to unwrap tenant key") from exc
+
+
+def _decrypt_original(
+    dek: bytes,
+    ciphertext: bytes,
+    *,
+    tenant_id: uuid.UUID,
+    evidence_id: uuid.UUID,
+    version: int,
+) -> bytes:
+    return SecretBox(dek).decrypt(
+        ciphertext,
+        purpose="evidence",
+        subject=_original_subject(tenant_id, evidence_id, version),
+    )
 
 
 def ingest_evidence(
@@ -127,16 +144,12 @@ def ingest_evidence(
         )
 
     key_row = get_active_key(db, tenant_id)
-    manager = key_manager(settings)
-    dek = manager.unwrap_dek(
-        key_row.wrapped_dek, tenant_id=tenant_id, version=key_row.version
-    )
+    dek = _unwrap_tenant_dek(settings, key_row, tenant_id)
 
     evidence_id = uuid.uuid4()
     uri = storage_uri_for(tenant_id, evidence_id)
-    ciphertext = SecretBox(dek).encrypt(
-        data, purpose="evidence", subject=f"{tenant_id}:{evidence_id}:{key_row.version}"
-    )
+    subject = _original_subject(tenant_id, evidence_id, key_row.version)
+    ciphertext = SecretBox(dek).encrypt(data, purpose="evidence", subject=subject)
 
     try:
         store.put(tenant_id=tenant_id, evidence_id=evidence_id, data=ciphertext)
@@ -147,10 +160,12 @@ def ingest_evidence(
     # This proves the original is preserved and matches the computed digest.
     try:
         stored_ciphertext = store.get(tenant_id=tenant_id, storage_uri=uri)
-        stored_plaintext = SecretBox(dek).decrypt(
+        stored_plaintext = _decrypt_original(
+            dek,
             stored_ciphertext,
-            purpose="evidence",
-            subject=f"{tenant_id}:{evidence_id}:{key_row.version}",
+            tenant_id=tenant_id,
+            evidence_id=evidence_id,
+            version=key_row.version,
         )
         if _sha256(stored_plaintext) != digest:
             raise ValueError("Stored evidence digest mismatch")
@@ -248,20 +263,12 @@ def verify_evidence(
     """
 
     set_tenant_context(db, tenant_id)
-    record = db.get(EvidenceRecord, evidence_id)
-    if record is None or record.tenant_id != tenant_id:
-        raise AppError(404, "evidence.not_found", "Evidence record not found")
+    record = get_evidence(db, tenant_id, evidence_id)
 
     key_row = _tenant_key_for_version(
         db, tenant_id=tenant_id, version=record.storage_key_version
     )
-    manager = key_manager(settings)
-    try:
-        dek = manager.unwrap_dek(
-            key_row.wrapped_dek, tenant_id=tenant_id, version=key_row.version
-        )
-    except ValueError as exc:
-        raise AppError(500, "tenant.key_unavailable", "Unable to unwrap tenant key") from exc
+    dek = _unwrap_tenant_dek(settings, key_row, tenant_id)
 
     computed: str | None = None
     matches = False
@@ -277,10 +284,12 @@ def verify_evidence(
             failure_reason = "object_tampered"
         else:
             try:
-                plaintext = SecretBox(dek).decrypt(
+                plaintext = _decrypt_original(
+                    dek,
                     ciphertext,
-                    purpose="evidence",
-                    subject=f"{tenant_id}:{evidence_id}:{key_row.version}",
+                    tenant_id=tenant_id,
+                    evidence_id=evidence_id,
+                    version=key_row.version,
                 )
             except ValueError:
                 failure_reason = "decrypt_failed"
@@ -380,13 +389,7 @@ def create_analysis_copy(
     key_row = _tenant_key_for_version(
         db, tenant_id=tenant_id, version=record.storage_key_version
     )
-    manager = key_manager(settings)
-    try:
-        dek = manager.unwrap_dek(
-            key_row.wrapped_dek, tenant_id=tenant_id, version=key_row.version
-        )
-    except ValueError as exc:
-        raise AppError(500, "tenant.key_unavailable", "Unable to unwrap tenant key") from exc
+    dek = _unwrap_tenant_dek(settings, key_row, tenant_id)
 
     try:
         ciphertext = store.get(tenant_id=tenant_id, storage_uri=record.storage_uri)
@@ -394,11 +397,17 @@ def create_analysis_copy(
         raise AppError(
             404, "evidence.object_missing", "Stored evidence original is missing"
         ) from exc
+    except EvidenceIntegrityError as exc:
+        raise AppError(
+            409, "evidence.integrity_mismatch", "Stored evidence original failed integrity check"
+        ) from exc
     try:
-        plaintext = SecretBox(dek).decrypt(
+        plaintext = _decrypt_original(
+            dek,
             ciphertext,
-            purpose="evidence",
-            subject=f"{tenant_id}:{evidence_id}:{key_row.version}",
+            tenant_id=tenant_id,
+            evidence_id=evidence_id,
+            version=key_row.version,
         )
     except ValueError as exc:
         raise AppError(
@@ -453,34 +462,4 @@ def create_analysis_copy(
 
 
 def record_to_out(record: EvidenceRecord) -> EvidenceRecordOut:
-    return EvidenceRecordOut(
-        id=record.id,
-        tenant_id=record.tenant_id,
-        title=record.title,
-        content_type=record.content_type,
-        size_bytes=record.size_bytes,
-        sha256_digest=record.sha256_digest,
-        storage_uri=record.storage_uri,
-        storage_key_version=record.storage_key_version,
-        original_preserved=record.original_preserved,
-        status=record.status,
-        handling_classification=record.handling_classification,
-        case_reference=record.case_reference,
-        metadata=record.metadata_json or {},
-        created_by_user_id=record.created_by_user_id,
-        created_at=record.created_at,
-        updated_at=record.updated_at,
-    )
-
-
-def verify_response(result: EvidenceVerification) -> EvidenceVerifyResponse:
-    return EvidenceVerifyResponse(
-        evidence_id=result.evidence_id,
-        digest_matches=result.digest_matches,
-        stored_digest=result.stored_digest,
-        computed_digest=result.computed_digest,
-        original_preserved=result.original_preserved,
-        failure_reason=result.failure_reason,
-        custody_event_id=result.custody_event_id,
-        verified_at=result.verified_at,
-    )
+    return EvidenceRecordOut.model_validate(record)

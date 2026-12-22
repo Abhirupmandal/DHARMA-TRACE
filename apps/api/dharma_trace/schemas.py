@@ -285,7 +285,7 @@ class EvidenceRecordOut(StrictModel):
     status: str
     handling_classification: str | None
     case_reference: str | None
-    metadata: dict[str, Any]
+    metadata: dict[str, Any] = Field(validation_alias="metadata_json")
     created_by_user_id: uuid.UUID | None
     created_at: datetime
     updated_at: datetime

@@ -9,8 +9,6 @@ from typing import Protocol
 
 ORIGINAL_SCHEME = "tenant-store"
 ANALYSIS_SCHEME = "tenant-analysis"
-# Backwards-compatible alias used by callers that only handle originals.
-STORAGE_SCHEME = ORIGINAL_SCHEME
 
 
 class EvidenceIntegrityError(ValueError):
@@ -92,10 +90,6 @@ class EvidenceObjectStore(Protocol):
 
     def get_analysis_copy(self, *, tenant_id: uuid.UUID, storage_uri: str) -> bytes:
         """Return the bytes of a previously stored analysis copy."""
-        ...
-
-    def exists_analysis_copy(self, *, tenant_id: uuid.UUID, storage_uri: str) -> bool:
-        """Report whether an analysis copy still exists."""
         ...
 
 
@@ -248,6 +242,3 @@ class LocalEncryptedEvidenceStore:
         return self._read_verified(
             path, missing_message=f"Analysis copy not found: {storage_uri}"
         )
-
-    def exists_analysis_copy(self, *, tenant_id: uuid.UUID, storage_uri: str) -> bool:
-        return self._object_exists(self._analysis_path(tenant_id, storage_uri))
