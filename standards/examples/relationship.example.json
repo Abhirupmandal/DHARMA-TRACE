@@ -1,0 +1,102 @@
+{
+  "schema_version": "0.1.0",
+  "id": "dt:rel:eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+  "from_ref": "indicator--44444444-4444-4444-8444-444444444444",
+  "to_ref": "x-dharma-campaign--22222222-2222-4222-8222-222222222222",
+  "relationship_type": "indicates",
+  "epistemic_status": "inferred",
+  "assertion_boundary": "infrastructure_link",
+  "confidence": {
+    "score": 0.46,
+    "band": "moderate",
+    "method": "composite",
+    "limitations": [
+      "The link is based on one shared hosting address and one template fragment.",
+      "Shared infrastructure and reused phishing kits are common and not conclusive."
+    ],
+    "calibration_version": null,
+    "evidence_count": 2,
+    "source_reliability": "B"
+  },
+  "provenance": {
+    "prefix": {
+      "ex": "urn:dharma-trace:example:",
+      "prov": "http://www.w3.org/ns/prov#"
+    },
+    "entity": {
+      "ex:relationship-1": {
+        "prov:label": "Synthetic inferred relationship"
+      }
+    },
+    "activity": {
+      "ex:correlate-1": {
+        "prov:startTime": "2026-12-20T10:00:00Z",
+        "prov:endTime": "2026-12-20T10:00:02Z"
+      }
+    },
+    "agent": {
+      "ex:analyst-1": {
+        "prov:label": "Synthetic analyst",
+        "prov:type": "prov:Person"
+      }
+    },
+    "wasGeneratedBy": {
+      "_:wgb-1": {
+        "prov:entity": "ex:relationship-1",
+        "prov:activity": "ex:correlate-1"
+      }
+    },
+    "wasAttributedTo": {
+      "_:wat-1": {
+        "prov:entity": "ex:relationship-1",
+        "prov:agent": "ex:analyst-1"
+      }
+    }
+  },
+  "evidence_refs": [
+    "dt:evidence:33333333-3333-4333-8333-333333333333",
+    "dt:intel:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+  ],
+  "analytic_method": {
+    "name": "shared-infrastructure-cooccurrence",
+    "version": "0.1.0",
+    "deterministic": true,
+    "description": "Finds indicators that resolve to the same hosting address within a bounded time window.",
+    "parameters": {
+      "window_hours": 72
+    }
+  },
+  "alternative_hypotheses": [
+    {
+      "statement": "Two unrelated phishing kits reuse a common template.",
+      "confidence": {
+        "score": 0.35,
+        "band": "low",
+        "method": "analyst_judgement",
+        "limitations": ["Template overlap alone does not establish a common operator."],
+        "calibration_version": null,
+        "source_reliability": "unknown"
+      },
+      "test_status": "not_tested"
+    },
+    {
+      "statement": "The hosting provider serves unrelated customers from the same address.",
+      "confidence": {
+        "score": 0.3,
+        "band": "low",
+        "method": "analyst_judgement",
+        "limitations": ["Hosting-provider allocation records were not available for this synthetic example."],
+        "calibration_version": null,
+        "source_reliability": "unknown"
+      },
+      "test_status": "not_tested"
+    }
+  ],
+  "human_review": {
+    "status": "pending",
+    "reviewer_ref": null,
+    "reviewed_at": null,
+    "notes": "Awaiting analyst review before this relationship can be used in a report."
+  },
+  "supports_identity_attribution": false
+}

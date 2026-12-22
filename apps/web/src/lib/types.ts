@@ -1,0 +1,166 @@
+export type Role = "owner" | "admin" | "analyst" | "reviewer" | "auditor";
+
+export type MembershipStatus = "active" | "suspended";
+
+export interface Tenant {
+  id: string;
+  slug: string;
+  name: string;
+  jurisdiction: string;
+  status: "active" | "suspended";
+  created_at: string;
+}
+
+export interface User {
+  id: string;
+  email: string;
+  full_name: string;
+  status: "active" | "disabled";
+  mfa_enabled: boolean;
+  last_login_at: string | null;
+  created_at: string;
+}
+
+export interface SessionInfo {
+  id: string;
+  amr: string[];
+  ip_address: string | null;
+  user_agent: string | null;
+  created_at: string;
+  last_used_at: string;
+  expires_at: string;
+  revoked_at: string | null;
+  current: boolean;
+}
+
+export interface MeResponse {
+  user: User;
+  tenant: Tenant;
+  role: Role;
+  permissions: string[];
+  session: SessionInfo;
+}
+
+export interface TokenResponse {
+  mfa_required: false;
+  access_token: string;
+  token_type: "bearer";
+  expires_in: number;
+  csrf_token: string;
+  user: User;
+  tenant: Tenant;
+  role: Role;
+  permissions: string[];
+}
+
+export interface MfaRequiredResponse {
+  mfa_required: true;
+  challenge_token: string;
+  expires_in: number;
+}
+
+export type LoginResponse = TokenResponse | MfaRequiredResponse;
+
+export interface Overview {
+  tenant: Tenant;
+  role: Role;
+  member_counts: { active: number; suspended: number; total: number };
+  active_sessions: number;
+  audit_events: number;
+  current_key: TenantKey;
+  mfa_adopted_members: number;
+  pending_invitations: number;
+  platform_phase: string;
+}
+
+export interface Member {
+  user_id: string;
+  email: string;
+  full_name: string;
+  role: Role;
+  status: MembershipStatus;
+  mfa_enabled: boolean;
+  user_status: "active" | "disabled";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InvitationCreated {
+  id: string;
+  email: string;
+  role: Role;
+  expires_at: string;
+  accepted_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+  invite_token: string;
+}
+
+export interface AuditEvent {
+  id: string;
+  sequence: number;
+  actor_user_id: string | null;
+  actor_type: string;
+  action: string;
+  resource_type: string;
+  resource_id: string | null;
+  outcome: "success" | "failure" | "denied";
+  ip_address: string | null;
+  user_agent: string | null;
+  request_id: string | null;
+  details: Record<string, unknown>;
+  occurred_at: string;
+  prev_hash: string;
+  event_hash: string;
+}
+
+export interface AuditList {
+  items: AuditEvent[];
+  has_more: boolean;
+}
+
+export interface AuditVerify {
+  valid: boolean;
+  checked_events: number;
+  first_invalid_sequence: number | null;
+  head_sequence: number;
+  computed_last_hash: string | null;
+}
+
+export interface TenantKey {
+  version: number;
+  algorithm: string;
+  kek_id: string;
+  status: "active" | "retired";
+  created_at: string;
+  retired_at: string | null;
+}
+
+export interface MfaEnroll {
+  secret: string;
+  provisioning_uri: string;
+}
+
+export interface MfaActivate {
+  mfa_enabled: true;
+  recovery_codes: string[];
+}
+
+export interface AcceptInvitationResponse {
+  accepted: true;
+  tenant_slug: string;
+  requires_login: true;
+}
+
+export interface MessageResponse {
+  message: string;
+}
+
+export interface ApiErrorEnvelope {
+  error: {
+    code: string;
+    message: string;
+    details?: unknown;
+  };
+  request_id?: string;
+}

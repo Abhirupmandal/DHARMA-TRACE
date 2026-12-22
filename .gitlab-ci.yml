@@ -1,0 +1,88 @@
+stages:
+  - verify
+  - security
+
+variables:
+  DHARMA_JWT_SECRET: "ci-only-jwt-secret-not-for-production-use-000000"
+  DHARMA_MASTER_KEY: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+  DHARMA_MFA_KEY: "ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA="
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  NEXT_TELEMETRY_DISABLED: "1"
+
+default:
+  interruptible: true
+
+backend-verify:
+  stage: verify
+  image: python:3.12-slim
+  cache:
+    key: pip-backend
+    paths:
+      - .cache/pip
+  variables:
+    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  script:
+    - cd apps/api
+    - python -m pip install -e ".[dev]"
+    - python -m ruff check dharma_trace tests
+    - python -m pytest -q
+
+backend-migrations:
+  stage: verify
+  image: python:3.12-slim
+  cache:
+    key: pip-backend
+    paths:
+      - .cache/pip
+  variables:
+    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+    DHARMA_DATABASE_URL: "sqlite+pysqlite:///./ci-migration.db"
+  script:
+    - cd apps/api
+    - python -m pip install .
+    - python -m alembic upgrade head
+    - python -m alembic downgrade base
+    - python -m alembic upgrade head
+
+frontend-verify:
+  stage: verify
+  image: node:20-bookworm-slim
+  cache:
+    key: npm-web
+    paths:
+      - .cache/npm
+  variables:
+    npm_config_cache: "$CI_PROJECT_DIR/.cache/npm"
+  script:
+    - cd apps/web
+    - npm ci --no-audit --no-fund
+    - npm run typecheck
+    - npm run build
+
+backend-dependency-audit:
+  stage: security
+  image: python:3.12-slim
+  cache:
+    key: pip-backend
+    paths:
+      - .cache/pip
+  variables:
+    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  script:
+    - cd apps/api
+    - python -m pip install . pip-audit
+    - python -m pip_audit
+
+frontend-dependency-audit:
+  stage: security
+  image: node:20-bookworm-slim
+  cache:
+    key: npm-web
+    paths:
+      - .cache/npm
+  variables:
+    npm_config_cache: "$CI_PROJECT_DIR/.cache/npm"
+  script:
+    - cd apps/web
+    - npm ci --no-audit --no-fund
+    - npm audit --omit=dev --audit-level=high

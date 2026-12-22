@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dharma-trace-api"
+version = "0.1.0"
+description = "DHARMA TRACE control-plane API (Phase 1: identity, security and tenant isolation)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "alembic>=1.13,<2",
+    "argon2-cffi>=23.1,<26",
+    "cryptography>=43,<47",
+    "email-validator>=2.2,<3",
+    "fastapi>=0.115,<1",
+    "psycopg[binary]>=3.2,<4",
+    "pydantic>=2.9,<3",
+    "pydantic-settings>=2.5,<3",
+    "PyJWT>=2.9,<3",
+    "pyotp>=2.9,<3",
+    "redis>=5.0,<7",
+    "SQLAlchemy>=2.0.35,<2.1",
+    "uvicorn>=0.30,<1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "httpx>=0.27,<1",
+    "jsonschema[format]>=4.23,<5",
+    "pytest>=8.3,<9",
+    "ruff>=0.7,<1",
+]
+
+[tool.setuptools.packages.find]
+include = ["dharma_trace*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["error::sqlalchemy.exc.SAWarning"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["B008"]
