@@ -59,6 +59,22 @@ frontend-verify:
     - npm run typecheck
     - npm run build
 
+backend-postgres-integration:
+  stage: verify
+  image: python:3.12-slim
+  services:
+    - name: postgres:16-alpine
+      alias: postgres
+  variables:
+    POSTGRES_USER: postgres
+    POSTGRES_PASSWORD: postgres
+    POSTGRES_DB: postgres
+    DHARMA_TEST_POSTGRES_ADMIN_URL: "postgresql+psycopg://postgres:postgres@postgres:5432/postgres"
+  script:
+    - cd apps/api
+    - python -m pip install -e ".[dev]"
+    - python -m pytest tests/test_postgres_integration.py -q
+
 backend-dependency-audit:
   stage: security
   image: python:3.12-slim

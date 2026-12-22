@@ -23,7 +23,7 @@ cd apps/api
 ./.venv/Scripts/python.exe -m alembic upgrade head
 ```
 
-Result at the last full run: `33` pytest tests passed; frontend typecheck and production build passed; Alembic round-trip passed on SQLite.
+Result at the last full run: `71` unit tests passed and `2` PostgreSQL integration tests passed against PostgreSQL 16 (the integration tests are skipped when `DHARMA_TEST_POSTGRES_ADMIN_URL` is not set); Alembic upgrade/downgrade/upgrade round-trip passed on SQLite. Frontend typecheck and build were verified in the Phase 1 run.
 
 ## Test coverage
 
@@ -34,10 +34,25 @@ Result at the last full run: `33` pytest tests passed; frontend typecheck and pr
 - `test_audit_keys.py`: audit chain verification and tamper detection; key wrapping, AAD binding and rotation.
 - `test_policy_limits.py`: password policy, rate limiting, headers and body limit.
 - `test_standards.py`: schema and example validation, confidence and identity-attribution rules.
+- `test_evidence.py`, `test_evidence_integrity.py`, `test_evidence_models_rbac.py`: evidence ingest, SHA-256 verification, original preservation, tamper detection, analysis copy separation, RBAC, tenant isolation, provenance and duplicate handling.
+- `test_custody_chain.py`: custody event hash chaining, tamper and deleted-tail detection, custody read/verify API with RBAC and tenant isolation, and migration append-only triggers plus downgrade.
+- `test_postgres_integration.py`: real PostgreSQL tests. They create a temporary database and a non-superuser, `NOBYPASSRLS` runtime role, run Alembic migrations, check RLS on every tenant-scoped table (read isolation, cross-tenant write rejection, zero rows without context, no transaction-local leak), and check that `UPDATE`, `DELETE` and `TRUNCATE` on `audit_events` are rejected by the database triggers.
+
+## PostgreSQL integration tests
+
+The PostgreSQL tests are skipped unless `DHARMA_TEST_POSTGRES_ADMIN_URL` is set. The URL must use a role that can create a temporary database and role, such as the local Compose superuser. The tests drop the temporary database and role when they finish.
+
+```bash
+cd apps/api
+# Example with the local Compose PostgreSQL superuser
+DHARMA_TEST_POSTGRES_ADMIN_URL="postgresql+psycopg://dharma:<password>@127.0.0.1:5432/dharma_trace" \
+  ./.venv/Scripts/python.exe -m pytest tests/test_postgres_integration.py -q
+```
+
+In GitLab CI, the `backend-postgres-integration` job runs these tests against a `postgres:16-alpine` service. The runtime test role is separate from the migration owner role and cannot bypass RLS.
 
 ## Not covered in this environment
 
-- PostgreSQL RLS and triggers.
 - Redis rate limiting.
 - Docker build and runtime.
 - Browser automation and XSS behaviour.

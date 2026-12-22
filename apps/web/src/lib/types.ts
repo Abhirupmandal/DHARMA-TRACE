@@ -156,6 +156,46 @@ export interface MessageResponse {
   message: string;
 }
 
+export interface EvidenceRecord {
+  id: string;
+  tenant_id: string;
+  title: string;
+  content_type: string;
+  size_bytes: number;
+  sha256_digest: string;
+  storage_uri: string;
+  storage_key_version: number;
+  original_preserved: boolean;
+  status: "active" | "archived";
+  handling_classification: string | null;
+  case_reference: string | null;
+  metadata: Record<string, unknown>;
+  created_by_user_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EvidenceIngestResponse {
+  evidence: EvidenceRecord;
+  custody_event_id: string;
+}
+
+export interface EvidenceList {
+  items: EvidenceRecord[];
+  has_more: boolean;
+}
+
+export interface EvidenceVerifyResponse {
+  evidence_id: string;
+  digest_matches: boolean;
+  stored_digest: string;
+  computed_digest: string | null;
+  original_preserved: boolean;
+  failure_reason: string | null;
+  custody_event_id: string;
+  verified_at: string;
+}
+
 export interface ApiErrorEnvelope {
   error: {
     code: string;

@@ -310,3 +310,28 @@ class EvidenceVerifyResponse(StrictModel):
 class EvidenceListResponse(StrictModel):
     items: list[EvidenceRecordOut]
     has_more: bool
+
+
+class CustodyEventOut(StrictModel):
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    evidence_id: uuid.UUID
+    sequence: int
+    event_type: str
+    actor_user_id: uuid.UUID | None
+    occurred_at: datetime
+    details: dict[str, Any]
+    prev_hash: str
+    event_hash: str
+
+
+class CustodyListResponse(StrictModel):
+    items: list[CustodyEventOut]
+
+
+class CustodyVerifyResponse(StrictModel):
+    valid: bool
+    checked_events: int
+    first_invalid_sequence: int | None
+    head_sequence: int
+    computed_last_hash: str | None

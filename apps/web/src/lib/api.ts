@@ -30,6 +30,7 @@ function readCookie(name: string): string | null {
 interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "DELETE";
   body?: unknown;
+  formData?: FormData;
   signal?: AbortSignal;
   retryOnUnauthorized?: boolean;
   csrf?: boolean;
@@ -69,8 +70,12 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}, ca
   const method = options.method ?? "GET";
   const headers = new Headers({ Accept: "application/json" });
 
-  if (options.body !== undefined) {
+  let requestBody: BodyInit | undefined;
+  if (options.formData !== undefined) {
+    requestBody = options.formData;
+  } else if (options.body !== undefined) {
     headers.set("Content-Type", "application/json");
+    requestBody = JSON.stringify(options.body);
   }
   if (method !== "GET" && options.csrf !== false) {
     const csrf = readCookie("dharma_csrf");
@@ -84,7 +89,7 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}, ca
       credentials: "include",
       cache: "no-store",
       headers,
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      body: requestBody,
       signal: options.signal,
     });
   } catch (error) {

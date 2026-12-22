@@ -14,7 +14,7 @@ This repository currently contains **Phase 1: identity, security and tenant isol
 | Phase 1: identity, security, tenant isolation | Implemented in code, with automated tests and a working Next.js workspace |
 | Phase 2+: Evidence, Intelligence, Financial, Campaigns, AI Research, Exchange | Designed on paper only; not implemented |
 | Docker Compose stack | Defined; not started in the build environment used for this branch because no Docker daemon was available |
-| PostgreSQL RLS and audit triggers | Defined in the Alembic migration; migration upgrade/downgrade was executed on SQLite only |
+| PostgreSQL RLS and audit triggers | Defined in the Alembic migration and tested on real PostgreSQL 16 by opt-in integration tests (non-superuser runtime role); SQLite migration round-trip also passes |
 | GitLab issues / merge requests | Not created because the current clone has a GitHub remote and no GitLab remote is configured |
 
 See [docs/PHASE-1-PLAN.md](docs/PHASE-1-PLAN.md) for the exact scope, checks and remaining risks.

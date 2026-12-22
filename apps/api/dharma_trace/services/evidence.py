@@ -23,6 +23,7 @@ from ..models import (
 from ..schemas import EvidenceRecordOut
 from ..security.crypto import SecretBox
 from ..services.audit import RequestMeta, append_audit_event
+from ..services.custody import append_custody_event
 from ..services.tenants import get_active_key, key_manager
 from ..storage.evidence_store import EvidenceIntegrityError, EvidenceObjectStore, storage_uri_for
 
@@ -197,7 +198,8 @@ def ingest_evidence(
         db.add(record)
         db.flush()
 
-        custody = EvidenceCustodyEvent(
+        custody = append_custody_event(
+            db,
             tenant_id=tenant_id,
             evidence_id=evidence_id,
             event_type=CustodyEventType.INGESTED,
@@ -209,8 +211,6 @@ def ingest_evidence(
                 "case_reference": case_reference,
             },
         )
-        db.add(custody)
-        db.flush()
 
         append_audit_event(
             db,
@@ -306,7 +306,8 @@ def verify_evidence(
         "stored_digest": record.sha256_digest,
         "computed_digest": computed,
     }
-    custody = EvidenceCustodyEvent(
+    custody = append_custody_event(
+        db,
         tenant_id=tenant_id,
         evidence_id=evidence_id,
         event_type=CustodyEventType.VERIFIED,
@@ -314,8 +315,6 @@ def verify_evidence(
         occurred_at=verified_at,
         details=details,
     )
-    db.add(custody)
-    db.flush()
 
     append_audit_event(
         db,
@@ -435,7 +434,8 @@ def create_analysis_copy(
             500, "evidence.storage_failed", "Unable to store analysis copy"
         ) from exc
 
-    custody = EvidenceCustodyEvent(
+    custody = append_custody_event(
+        db,
         tenant_id=tenant_id,
         evidence_id=evidence_id,
         event_type=CustodyEventType.ACCESSED,
@@ -446,8 +446,6 @@ def create_analysis_copy(
             "reason": "analysis_copy_created",
         },
     )
-    db.add(custody)
-    db.flush()
     append_audit_event(
         db,
         tenant_id=tenant_id,

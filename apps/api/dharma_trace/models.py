@@ -337,14 +337,22 @@ class EvidenceRecord(Base):
 
 
 class EvidenceCustodyEvent(Base):
-    """Append-only chain-of-custody record for an evidence original.
+    """Append-only, hash-chained chain-of-custody record for an evidence original.
 
-    Each event records who touched the evidence, when and why. These
-    events are tenant-scoped and never updated or deleted.
+    Each event records who touched the evidence, when and why. Events are
+    tenant-scoped, ordered per evidence record and never updated or deleted.
+    `prev_hash` links to the previous event hash (or genesis for sequence 1),
+    and `event_hash` covers the canonical event payload.
     """
 
     __tablename__ = "evidence_custody_events"
     __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "evidence_id",
+            "sequence",
+            name="uq_custody_tenant_evidence_sequence",
+        ),
         Index("ix_evidence_custody_tenant_evidence", "tenant_id", "evidence_id"),
     )
 
@@ -355,6 +363,7 @@ class EvidenceCustodyEvent(Base):
     evidence_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("evidence_records.id", ondelete="RESTRICT"), nullable=False, index=True
     )
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
     event_type: Mapped[CustodyEventType] = mapped_column(
         _enum(CustodyEventType, "custody_event_type"), nullable=False
     )
@@ -363,3 +372,28 @@ class EvidenceCustodyEvent(Base):
     )
     occurred_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, nullable=False)
     details: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    prev_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class EvidenceCustodyHead(Base):
+    """Chain head for one evidence record's custody events.
+
+    The head is locked while a custody event is appended so sequence numbers
+    and hashes are allocated in order. It also lets verification detect a
+    deleted trailing event or a head mismatch.
+    """
+
+    __tablename__ = "evidence_custody_heads"
+
+    evidence_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("evidence_records.id", ondelete="RESTRICT"), primary_key=True
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    last_sequence: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )

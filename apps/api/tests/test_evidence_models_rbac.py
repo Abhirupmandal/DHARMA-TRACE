@@ -24,6 +24,7 @@ from dharma_trace.models import (
     Tenant,
 )
 from dharma_trace.security.rbac import ROLE_PERMISSIONS, Permission, has_permission, permissions_for
+from dharma_trace.services.custody import GENESIS_HASH, append_custody_event
 from dharma_trace.services.evidence import ingest_evidence
 from dharma_trace.storage.evidence_store import (
     EvidenceIntegrityError,
@@ -175,16 +176,19 @@ def test_evidence_custody_event_model_and_foreign_key(db_session):
     db_session.add(record)
     db_session.flush()
 
-    event = EvidenceCustodyEvent(
+    event = append_custody_event(
+        db_session,
         tenant_id=tenant.id,
         evidence_id=record.id,
         event_type=CustodyEventType.INGESTED,
         details={"sha256": digest},
     )
-    db_session.add(event)
     db_session.flush()
 
     assert isinstance(event.id, uuid.UUID)
+    assert event.sequence == 1
+    assert event.prev_hash == GENESIS_HASH
+    assert len(event.event_hash) == 64
     assert event.event_type == CustodyEventType.INGESTED
     assert event.occurred_at is not None
     assert event.details == {"sha256": digest}
@@ -193,8 +197,11 @@ def test_evidence_custody_event_model_and_foreign_key(db_session):
     orphan = EvidenceCustodyEvent(
         tenant_id=tenant.id,
         evidence_id=uuid.uuid4(),
+        sequence=1,
         event_type=CustodyEventType.VERIFIED,
         details={},
+        prev_hash=GENESIS_HASH,
+        event_hash=GENESIS_HASH,
     )
     db_session.add(orphan)
     with pytest.raises(IntegrityError):

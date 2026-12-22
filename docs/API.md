@@ -74,6 +74,8 @@ Rate limits use a fixed window keyed by client IP (and by tenant + email hash fo
 | GET | `/api/v1/evidence` | `evidence.read` | List evidence metadata for the tenant |
 | GET | `/api/v1/evidence/{evidence_id}` | `evidence.read` | Read one evidence metadata record |
 | POST | `/api/v1/evidence/{evidence_id}/verify` | `evidence.verify` | Decrypt and re-check the stored SHA-256 digest |
+| GET | `/api/v1/evidence/{evidence_id}/custody` | `evidence.read` | List the hash-chained custody events for one evidence record |
+| GET | `/api/v1/evidence/{evidence_id}/custody/verify` | `evidence.verify` | Recompute and verify one evidence record's custody chain |
 
 ## Selected request and response examples
 
@@ -279,6 +281,30 @@ The API re-reads the stored encrypted object, decrypts it with the key version r
 - A failed ingest deletes the stored ciphertext before returning the error, so no misleading evidence record or orphan object remains.
 - Duplicate uploads respect the `(tenant_id, sha256_digest)` unique constraint.
 
+### Chain of custody (DT-032)
+
+`GET /api/v1/evidence/{evidence_id}/custody` → `200 { "items": [CustodyEventOut...] }`
+
+Returns the custody events for one evidence record in ascending `sequence` order. Each event has `id`, `tenant_id`, `evidence_id`, `sequence`, `event_type`, `actor_user_id`, `occurred_at`, `details`, `prev_hash` and `event_hash`. Events never include file content. Sequence starts at 1 for each evidence record; `prev_hash` is `"0" * 64` for the first event and the previous `event_hash` after that.
+
+The event hash is SHA-256 over `prev_hash + "\n" + canonical_json(payload)` where `payload` contains `tenant_id`, `evidence_id`, `sequence`, `occurred_at` (UTC ISO 8601), `event_type`, `actor_user_id`, `details` and `prev_hash`. Keys are sorted and JSON uses compact separators. The hash is unkeyed, like the audit chain.
+
+`GET /api/v1/evidence/{evidence_id}/custody/verify` → `200 CustodyVerifyResponse`
+
+```json
+{
+  "valid": true,
+  "checked_events": 2,
+  "first_invalid_sequence": null,
+  "head_sequence": 2,
+  "computed_last_hash": "…"
+}
+```
+
+Verification recomputes every custody event hash and compares the result with the stored head for that evidence record. It detects edited events, broken links and a deleted trailing event or head mismatch. A read-only `GET` with a rate limit. There are no update or delete routes for custody events.
+
+Every custody event is appended under a row lock on the evidence record and its custody head. In PostgreSQL, database triggers reject `UPDATE`, `DELETE` and `TRUNCATE` on `evidence_custody_events`. Verification is `GET`-only and has no side effects; it records no new custody event. Cross-tenant identifiers return `404 evidence.not_found`.
+
 ### Evidence permissions and error codes
 
 | Permission | Owner | Admin | Analyst | Reviewer | Auditor |
@@ -286,6 +312,8 @@ The API re-reads the stored encrypted object, decrypts it with the key version r
 | `evidence.read` | yes | yes | yes | yes | yes |
 | `evidence.ingest` | yes | yes | yes | – | – |
 | `evidence.verify` | yes | yes | – | yes | yes |
+
+`evidence.read` allows listing custody events. `evidence.verify` allows custody-chain verification in addition to file verification.
 
 | HTTP | Code | Meaning |
 | --- | --- | --- |

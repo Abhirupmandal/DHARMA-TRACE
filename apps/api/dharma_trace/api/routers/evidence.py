@@ -10,6 +10,9 @@ from sqlalchemy.orm import Session
 from ...config import Settings
 from ...errors import AppError
 from ...schemas import (
+    CustodyEventOut,
+    CustodyListResponse,
+    CustodyVerifyResponse,
     EvidenceIngestRequest,
     EvidenceIngestResponse,
     EvidenceListResponse,
@@ -17,11 +20,12 @@ from ...schemas import (
     EvidenceVerifyResponse,
 )
 from ...security.rbac import Permission
+from ...services import custody as custody_service
 from ...services import evidence as evidence_service
 from ...services.audit import RequestMeta
 from ...services.tenants import Principal
 from ...storage.evidence_store import EvidenceObjectStore
-from ..deps import get_app_settings, get_db, get_meta, require_permission
+from ..deps import get_app_settings, get_db, get_meta, rate_limit, require_permission
 
 router = APIRouter(prefix="/evidence", tags=["evidence"])
 
@@ -178,3 +182,30 @@ def verify_evidence(
     )
     db.commit()
     return EvidenceVerifyResponse.model_validate(result)
+
+
+@router.get("/{evidence_id}/custody", response_model=CustodyListResponse)
+def list_custody_events(
+    evidence_id: uuid.UUID,
+    principal: Principal = Depends(require_permission(Permission.EVIDENCE_READ)),
+    db: Session = Depends(get_db),
+) -> CustodyListResponse:
+    events = custody_service.list_custody_events(db, principal.tenant.id, evidence_id)
+    return CustodyListResponse(
+        items=[CustodyEventOut.model_validate(event) for event in events]
+    )
+
+
+@router.get(
+    "/{evidence_id}/custody/verify",
+    response_model=CustodyVerifyResponse,
+    dependencies=[Depends(rate_limit("custody-verify-ip", 60, 300))],
+)
+def verify_custody_chain(
+    evidence_id: uuid.UUID,
+    principal: Principal = Depends(require_permission(Permission.EVIDENCE_VERIFY)),
+    db: Session = Depends(get_db),
+) -> CustodyVerifyResponse:
+    return CustodyVerifyResponse.model_validate(
+        custody_service.verify_custody_chain(db, principal.tenant.id, evidence_id)
+    )
