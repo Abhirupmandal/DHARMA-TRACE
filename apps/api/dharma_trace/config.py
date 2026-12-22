@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     database_url: str = "sqlite+pysqlite:///./dharma-trace-dev.db"
     redis_url: str | None = None
 
+    key_custody_backend: Literal["environment", "kms"] = "environment"
+    kms_key_id: str | None = None
+    kms_region: str | None = None
+
     jwt_secret: SecretStr = SecretStr("")
     master_key: SecretStr = SecretStr("")
     mfa_key: SecretStr = SecretStr("")

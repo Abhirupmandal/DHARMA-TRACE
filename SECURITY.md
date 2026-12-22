@@ -79,7 +79,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#authorization-matrix-phase-1). Key points:
 | Area | Limitation | Planned treatment |
 | --- | --- | --- |
 | OIDC / enterprise SSO | Not implemented. Local email/password + TOTP only. | OIDC provider integration with JWKS validation, MFA claim policy and tenant mapping before pilot |
-| KMS / HSM | Environment master key. No HSM, KMS, KEK rotation or key ceremony. | KMS/HSM backend behind `EnvelopeKeyManager`; KEK rotation plan |
+| KMS / HSM | Environment master key by default; KMS/HSM backend available behind `KeyCustodyProvider` (`DHARMA_KEY_CUSTODY_BACKEND=kms`). | KMS client implementation and KEK rotation ceremony |
 | Data encryption at rest | PostgreSQL volume encryption is not configured by this repo. DEKs are provisioned but no evidence is encrypted yet. | Managed disk encryption in deployment; Phase 2 evidence envelope encryption with tenant DEKs |
 | RLS enforcement | Local compose uses the PostgreSQL owner/superuser role, which bypasses RLS. Application scoping is still active. | Production runtime role without superuser/BYPASSRLS; separate migrator role; verify with RLS tests against PostgreSQL |
 | Audit anchoring | Chain head is stored in the same database; no WORM export or external signed checkpoint. | Periodic signed checkpoints in independent storage; WORM/object lock |

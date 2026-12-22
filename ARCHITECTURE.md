@@ -192,7 +192,7 @@ Phase 1 uses PostgreSQL as the system of record. SQLite is supported only for lo
 | MFA seed encryption | AES-256-GCM under a separate 32-byte key | AAD = `dharma-trace:mfa-seed:{user_id}` |
 | TOTP | RFC 6238 via pyotp, 30-second step, window ±1 with replay tracking | Recovery codes are single-use SHA-256 hashes |
 
-The master key and MFA key are environment secrets in Phase 1. The `EnvelopeKeyManager` interface is the seam for replacing the environment master key with a cloud KMS or HSM in a later phase. A KMS/HSM integration does not exist yet.
+The master key and MFA key are environment secrets in Phase 1. The `EnvelopeKeyManager` interface is the seam for replacing the environment master key with a cloud KMS or HSM. A `KeyCustodyProvider` abstraction now sits behind `EnvelopeKeyManager`: `EnvironmentKeyCustodyProvider` uses the environment master key, and `KmsKeyCustodyProvider` is a stub ready for a KMS client (AWS KMS, GCP Cloud KMS, Azure Key Vault, or an on-prem HSM). Select the backend with `DHARMA_KEY_CUSTODY_BACKEND`.
 
 ## 9. Standards alignment
 

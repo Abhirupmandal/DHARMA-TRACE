@@ -24,7 +24,7 @@ from ..models import (
     UserStatus,
 )
 from ..schemas import OverviewResponse, TenantKeyOut, TenantOut
-from ..security.crypto import EnvelopeKeyManager
+from ..security.key_custody import KeyCustodyProvider, build_key_custody_provider
 from .audit import GENESIS_HASH, RequestMeta, append_audit_event
 
 
@@ -36,8 +36,13 @@ class Principal:
     session: AuthSession
 
 
-def key_manager(settings: Settings) -> EnvelopeKeyManager:
-    return EnvelopeKeyManager(settings.master_key_bytes)
+def key_manager(settings: Settings) -> KeyCustodyProvider:
+    """Return a key custody provider based on runtime configuration.
+
+    Uses the environment master key by default; switch to a KMS/HSM backend
+    by setting DHARMA_KEY_CUSTODY_BACKEND=kms.
+    """
+    return build_key_custody_provider(settings)
 
 
 def get_tenant_by_slug(db: Session, slug: str) -> Tenant | None:

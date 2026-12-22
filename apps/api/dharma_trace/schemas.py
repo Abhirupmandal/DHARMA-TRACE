@@ -262,3 +262,41 @@ class HealthResponse(StrictModel):
 
 
 PositiveLimit = Annotated[int, Field(ge=1, le=200)]
+
+
+class EvidenceIngestRequest(StrictModel):
+    title: str = Field(min_length=1, max_length=200)
+    content_type: str = Field(min_length=1, max_length=120)
+    handling_classification: str | None = Field(default=None, max_length=64)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class EvidenceRecordOut(StrictModel):
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    title: str
+    content_type: str
+    size_bytes: int
+    sha256_digest: str
+    storage_uri: str
+    storage_key_version: int
+    original_preserved: bool
+    status: str
+    handling_classification: str | None
+    metadata: dict[str, Any]
+    created_by_user_id: uuid.UUID | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class EvidenceIngestResponse(StrictModel):
+    evidence: EvidenceRecordOut
+    custody_event_id: uuid.UUID
+
+
+class EvidenceVerifyResponse(StrictModel):
+    evidence_id: uuid.UUID
+    digest_matches: bool
+    stored_digest: str
+    computed_digest: str
+    original_preserved: bool

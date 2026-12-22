@@ -79,51 +79,8 @@ def create_access_token(
     return _encode(settings, claims), expires_at
 
 
-def decode_access_token(settings: Settings, token: str) -> AccessClaims:
-    payload = _decode(settings, token, "access")
-    try:
-        return AccessClaims(
-            user_id=uuid.UUID(payload["sub"]),
-            tenant_id=uuid.UUID(payload["tenant_id"]),
-            session_id=uuid.UUID(payload["sid"]),
-            role=str(payload.get("role", "")),
-            amr=tuple(str(item) for item in payload.get("amr", [])),
-            expires_at=datetime.fromtimestamp(int(payload["exp"]), tz=UTC),
-        )
-    except (KeyError, TypeError, ValueError) as exc:
-        raise TokenError("Malformed token claims") from exc
 
 
-def create_mfa_challenge_token(
-    settings: Settings,
-    *,
-    user_id: uuid.UUID,
-    tenant_id: uuid.UUID,
-    now: datetime | None = None,
-) -> tuple[str, datetime, int]:
-    now = now or datetime.now(UTC)
-    expires_at = now + timedelta(minutes=settings.mfa_challenge_minutes)
-    claims = _base_claims(settings, "mfa_challenge", now)
-    claims.update(
-        {
-            "sub": str(user_id),
-            "tenant_id": str(tenant_id),
-            "exp": int(expires_at.timestamp()),
-        }
-    )
-    return _encode(settings, claims), expires_at, settings.mfa_challenge_minutes * 60
-
-
-def decode_mfa_challenge_token(settings: Settings, token: str) -> MfaChallengeClaims:
-    payload = _decode(settings, token, "mfa_challenge")
-    try:
-        return MfaChallengeClaims(
-            user_id=uuid.UUID(payload["sub"]),
-            tenant_id=uuid.UUID(payload["tenant_id"]),
-            expires_at=datetime.fromtimestamp(int(payload["exp"]), tz=UTC),
-        )
-    except (KeyError, TypeError, ValueError) as exc:
-        raise TokenError("Malformed token claims") from exc
 
 
 def verify_token_purpose(settings: Settings, token: str, expected_type: str) -> dict[str, Any]:

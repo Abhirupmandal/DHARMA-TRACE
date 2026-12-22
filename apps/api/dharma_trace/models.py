@@ -277,3 +277,88 @@ class AuditEvent(Base):
     occurred_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, nullable=False)
     prev_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+
+class EvidenceStatus(StrEnum):
+    ACTIVE = "active"
+    ARCHIVED = "archived"
+
+
+class CustodyEventType(StrEnum):
+    INGESTED = "ingested"
+    ACCESSED = "accessed"
+    VERIFIED = "verified"
+    EXPORTED = "exported"
+    TRANSFERRED = "transferred"
+
+
+class EvidenceRecord(Base):
+    """Tenant-scoped metadata for one ingested evidence original.
+
+    The original bytes are stored in the tenant-isolated object store and
+    encrypted with the tenant's active DEK. This row keeps the content
+    address (SHA-256), size, content type, storage reference and handling
+    metadata so the original can be re-verified later.
+    """
+
+    __tablename__ = "evidence_records"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "sha256_digest", name="uq_evidence_records_tenant_digest"
+        ),
+        Index("ix_evidence_records_tenant_created", "tenant_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    storage_uri: Mapped[str] = mapped_column(String(500), nullable=False)
+    storage_key_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    original_preserved: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    status: Mapped[EvidenceStatus] = mapped_column(
+        _enum(EvidenceStatus, "evidence_status"),
+        default=EvidenceStatus.ACTIVE,
+        nullable=False,
+    )
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    handling_classification: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class EvidenceCustodyEvent(Base):
+    """Append-only chain-of-custody record for an evidence original.
+
+    Each event records who touched the evidence, when and why. These
+    events are tenant-scoped and never updated or deleted.
+    """
+
+    __tablename__ = "evidence_custody_events"
+    __table_args__ = (
+        Index("ix_evidence_custody_tenant_evidence", "tenant_id", "evidence_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    evidence_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("evidence_records.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    event_type: Mapped[CustodyEventType] = mapped_column(
+        _enum(CustodyEventType, "custody_event_type"), nullable=False
+    )
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    occurred_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, nullable=False)
+    details: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
