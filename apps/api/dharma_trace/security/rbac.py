@@ -17,6 +17,8 @@ class Permission(StrEnum):
     EVIDENCE_READ = "evidence.read"
     EVIDENCE_INGEST = "evidence.ingest"
     EVIDENCE_VERIFY = "evidence.verify"
+    CASE_READ = "case.read"
+    CASE_MANAGE = "case.manage"
 
 
 ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
@@ -32,6 +34,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.EVIDENCE_READ,
             Permission.EVIDENCE_INGEST,
             Permission.EVIDENCE_VERIFY,
+            Permission.CASE_READ,
+            Permission.CASE_MANAGE,
         }
     ),
     Role.ANALYST: frozenset(
@@ -40,6 +44,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.MEMBER_READ,
             Permission.EVIDENCE_READ,
             Permission.EVIDENCE_INGEST,
+            Permission.CASE_READ,
+            Permission.CASE_MANAGE,
         }
     ),
     Role.REVIEWER: frozenset(
@@ -48,6 +54,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.MEMBER_READ,
             Permission.EVIDENCE_READ,
             Permission.EVIDENCE_VERIFY,
+            Permission.CASE_READ,
         }
     ),
     Role.AUDITOR: frozenset(
@@ -58,6 +65,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.AUDIT_VERIFY,
             Permission.EVIDENCE_READ,
             Permission.EVIDENCE_VERIFY,
+            Permission.CASE_READ,
         }
     ),
 }

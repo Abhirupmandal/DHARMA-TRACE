@@ -196,6 +196,31 @@ export interface EvidenceVerifyResponse {
   verified_at: string;
 }
 
+export interface CustodyEvent {
+  id: string;
+  tenant_id: string;
+  evidence_id: string;
+  sequence: number;
+  event_type: string;
+  actor_user_id: string | null;
+  occurred_at: string;
+  details: Record<string, unknown>;
+  prev_hash: string;
+  event_hash: string;
+}
+
+export interface CustodyList {
+  items: CustodyEvent[];
+}
+
+export interface CustodyVerifyResponse {
+  valid: boolean;
+  checked_events: number;
+  first_invalid_sequence: number | null;
+  head_sequence: number;
+  computed_last_hash: string | null;
+}
+
 export interface ApiErrorEnvelope {
   error: {
     code: string;

@@ -19,7 +19,7 @@ Version: Phase 1 (0.1.x). Method: asset-centred analysis with STRIDE-style categ
 | Audit trail and chain head | Accountability, non-repudiation, incident reconstruction | `audit_events`, `audit_heads` |
 | Membership and role data | Privilege and access decisions | `memberships`, `invitations` |
 | Tenant configuration and existence | Metadata confidentiality | `tenants` |
-| Evidence originals, case data, indicators | Future investigation integrity and privacy | Not stored yet (Phase 2+) |
+| Evidence originals, case data, indicators | Investigation integrity and privacy | Evidence metadata, custody chains, cases, case-evidence links and case events in PostgreSQL; encrypted evidence originals in the tenant object store (Phase 2) |
 | Authorised financial records | High-sensitivity personal/financial data | Not stored yet (Phase 4+) |
 | Model artifacts, datasets, evaluation results | Reproducibility, bias and overclaim risk | Not present yet (Phase 6+) |
 | Standards schemas and exchange records | Interoperability and policy compliance | `standards/` (drafts) |
@@ -100,9 +100,9 @@ These are not implemented; they are recorded so later phases do not treat them a
 
 ## 7. Security test coverage and gaps
 
-**Covered by automated tests (SQLite, in-process):** authentication failures, lockout, CSRF, Origin rejection, cookie flags, refresh rotation/reuse, session revocation, MFA replay and recovery, role denials, cross-tenant member/audit access, audit tamper detection, key wrapping/rotation, production config fail-closed, headers, rate limiting, standards schema rules, evidence integrity and custody hash chains.
+**Covered by automated tests (SQLite, in-process):** authentication failures, lockout, CSRF, Origin rejection, cookie flags, refresh rotation/reuse, session revocation, MFA replay and recovery, role denials, cross-tenant member/audit access, audit tamper detection, key wrapping/rotation, production config fail-closed, headers, rate limiting, standards schema rules, evidence integrity, custody hash chains, case RBAC, case-evidence links, timeline reconstruction and cross-tenant case isolation.
 
-**Covered by PostgreSQL integration tests:** migrations, RLS tenant isolation on every tenant-scoped table with a non-superuser `NOBYPASSRLS` role, transaction-local context reset, cross-tenant write rejection, and append-only `audit_events` triggers for UPDATE, DELETE and TRUNCATE.
+**Covered by PostgreSQL integration tests:** migrations, RLS tenant isolation on every tenant-scoped table with a non-superuser `NOBYPASSRLS` role, transaction-local context reset, cross-tenant write rejection, and append-only triggers for UPDATE, DELETE and TRUNCATE on `audit_events` and `evidence_custody_events`.
 
 **Not covered here:** Redis limiter behaviour, container hardening, TLS, browser XSS, dependency vulnerabilities, load/DoS behaviour, backup restore, incident response rehearsal, external penetration test.
 

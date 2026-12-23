@@ -2,7 +2,7 @@
 
 Base URL (local): `http://localhost:8000`. Machine-readable OpenAPI: `GET /api/v1/openapi.json`; interactive docs: `GET /api/docs`.
 
-Phase 1 identity, security and tenant-isolation endpoints are listed first. Phase 2 adds the evidence endpoints described in the Evidence section. Case management, intelligence, financial, campaign, AI and exchange endpoints do not exist yet.
+Phase 1 identity, security and tenant-isolation endpoints are listed first. Phase 2 adds the evidence endpoints described in the Evidence section and the case management and timeline endpoints described in the Cases section. Intelligence, financial, campaign, AI and exchange endpoints do not exist yet.
 
 ## Conventions
 
@@ -76,6 +76,14 @@ Rate limits use a fixed window keyed by client IP (and by tenant + email hash fo
 | POST | `/api/v1/evidence/{evidence_id}/verify` | `evidence.verify` | Decrypt and re-check the stored SHA-256 digest |
 | GET | `/api/v1/evidence/{evidence_id}/custody` | `evidence.read` | List the hash-chained custody events for one evidence record |
 | GET | `/api/v1/evidence/{evidence_id}/custody/verify` | `evidence.verify` | Recompute and verify one evidence record's custody chain |
+| POST | `/api/v1/cases` | `case.manage` | Create a case in the tenant workspace |
+| GET | `/api/v1/cases` | `case.read` | List cases with evidence counts |
+| GET | `/api/v1/cases/{case_id}` | `case.read` | Read one case |
+| PATCH | `/api/v1/cases/{case_id}` | `case.manage` | Update case fields or status |
+| POST | `/api/v1/cases/{case_id}/evidence` | `case.manage` | Link an evidence record to a case |
+| DELETE | `/api/v1/cases/{case_id}/evidence/{evidence_id}` | `case.manage` | Unlink an evidence record from a case |
+| GET | `/api/v1/cases/{case_id}/evidence` | `case.read` | List linked evidence metadata |
+| GET | `/api/v1/cases/{case_id}/timeline` | `case.read` | Reconstruct the case timeline from case and custody events |
 
 ## Selected request and response examples
 
@@ -196,12 +204,17 @@ A read-only action; verification is a `GET` with a rate limit. There are no upda
 | `member.update` | yes | yes | – | – | – |
 | `audit.read` | yes | yes | – | – | yes |
 | `audit.verify` | yes | yes | – | – | yes |
+| `evidence.read` | yes | yes | yes | yes | yes |
+| `evidence.ingest` | yes | yes | yes | – | – |
+| `evidence.verify` | yes | yes | – | yes | yes |
+| `case.read` | yes | yes | yes | yes | yes |
+| `case.manage` | yes | yes | yes | – | – |
 
 `tenant.update` is defined in code for future organisation settings but no endpoint exposes it in Phase 1.
 
 ## Audit action names (Phase 1)
 
-`tenant.provisioned`, `tenant.key_rotated`, `auth.registration_completed`, `auth.login_succeeded`, `auth.login_failed`, `auth.mfa_challenge_issued`, `auth.mfa_failed`, `auth.mfa_enrollment_started`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.refresh_reuse_detected`, `auth.refresh_failed`, `auth.token_refreshed`, `auth.logout`, `auth.session_revoked`, `authz.denied`, `member.invited`, `member.joined`, `member.updated`.
+`tenant.provisioned`, `tenant.key_rotated`, `auth.registration_completed`, `auth.login_succeeded`, `auth.login_failed`, `auth.mfa_challenge_issued`, `auth.mfa_failed`, `auth.mfa_enrollment_started`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.refresh_reuse_detected`, `auth.refresh_failed`, `auth.token_refreshed`, `auth.logout`, `auth.session_revoked`, `authz.denied`, `member.invited`, `member.joined`, `member.updated`, `evidence.ingested`, `evidence.verified`, `evidence.analysis_copy_created`, `case.created`, `case.updated`, `case.status_changed`, `case.evidence_linked`, `case.evidence_unlinked`.
 
 Audit `details` never include passwords, raw tokens, MFA secrets or recovery codes.
 
@@ -326,6 +339,103 @@ Every custody event is appended under a row lock on the evidence record and its 
 | 500 | `evidence.integrity_check_failed` | Read-back verification after ingest failed; no record was kept |
 | 500 | `tenant.key_unavailable` | The tenant DEK could not be unwrapped |
 
+## Cases and timeline reconstruction (Phase 2 / DT-033)
+
+Cases group evidence records inside one tenant workspace. Cases never copy, change or decrypt evidence originals. `evidence_records.case_reference` remains free-text ingest metadata; the authoritative link is the tenant-scoped `case_evidence_links` row.
+
+### Create, list and update cases
+
+`POST /api/v1/cases` → `201 CaseOut`
+
+```json
+{
+  "case_number": "CASE-2026-001",
+  "title": "Synthetic phishing enquiry",
+  "description": "Optional free-text summary",
+  "classification": "confidential"
+}
+```
+
+- `case_number` (required, 2–60 chars): pattern `^[A-Za-z0-9][A-Za-z0-9._-]{1,58}$`, unique per tenant. A duplicate returns `409 case.number_taken`.
+- `title` (required, 1–200 chars), `description` (optional, ≤4000 chars), `classification` (optional, ≤64 chars).
+- New cases start in status `open`.
+
+`GET /api/v1/cases?limit=50&status=open` → `200 CaseListResponse`
+
+Returns `{ "items": [CaseOut...], "has_more": false }`, newest first. `status` is optional and accepts `open`, `under_review` or `closed`. `CaseOut` includes `evidence_count`.
+
+`GET /api/v1/cases/{case_id}` → `200 CaseOut`
+
+`PATCH /api/v1/cases/{case_id}` → `200 CaseOut`
+
+Accepts any of `title`, `description`, `classification` and `status` (`open`, `under_review`, `closed`). At least one field is required. Setting `description` or `classification` to `null` clears it. Closing a case sets `closed_at`; reopening clears it. Status changes append a `status_changed` timeline event and `case.status_changed` audit event. Changes to other fields append a `case_updated` timeline event and `case.updated` audit event. A status-only change emits no `case_updated` event.
+
+### Link and list case evidence
+
+`POST /api/v1/cases/{case_id}/evidence` → `201 CaseEvidenceLinkOut`
+
+```json
+{ "evidence_id": "…", "note": "Optional context, ≤500 chars" }
+```
+
+The evidence record must belong to the same tenant; otherwise the API returns `404 evidence.not_found`. Linking the same evidence twice returns `409 case.evidence_already_linked`. The response contains `id`, `case_id`, `evidence_id`, `linked_by_user_id`, `linked_at`, `note` and the evidence metadata (`EvidenceRecordOut`, no file bytes).
+
+`DELETE /api/v1/cases/{case_id}/evidence/{evidence_id}` → `204`
+
+Removes the link and appends an `evidence_unlinked` timeline event and `case.evidence_unlinked` audit event. The evidence record and its custody chain are unchanged. Unlinking an absent link returns `404 case.evidence_link_not_found`.
+
+`GET /api/v1/cases/{case_id}/evidence` → `200 { "items": [CaseEvidenceLinkOut...] }`
+
+Returns linked evidence metadata in link order. Cross-tenant case or evidence identifiers return `404`.
+
+### Timeline reconstruction
+
+`GET /api/v1/cases/{case_id}/timeline` → `200 CaseTimelineResponse`
+
+```json
+{
+  "case_id": "…",
+  "generated_at": "2026-12-23T00:00:00+00:00",
+  "evidence_count": 2,
+  "case_event_count": 5,
+  "custody_event_count": 4,
+  "items": [
+    {
+      "occurred_at": "2026-12-23T00:00:00+00:00",
+      "source": "custody",
+      "event_type": "ingested",
+      "evidence_id": "…",
+      "evidence_title": "Synthetic evidence",
+      "actor_user_id": "…",
+      "sequence": 1,
+      "details": { "sha256": "…" },
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "event_hash": "…"
+    }
+  ]
+}
+```
+
+The timeline is read-only and derived on each request. It merges:
+
+- case events: `case_created`, `case_updated`, `status_changed`, `evidence_linked`, `evidence_unlinked`;
+- custody events of the currently linked evidence records: `ingested`, `verified`, `accessed`, `exported`, `transferred`.
+
+Items are sorted by `occurred_at` (UTC) ascending. Ties order case events before custody events, and custody events by `sequence`. Case events carry `source: "case"` and no hashes; custody events carry `source: "custody"`, their `sequence`, `prev_hash` and `event_hash` so a reader can inspect the chain. The timeline never includes evidence content. Unlinking an evidence record removes its custody events from future timelines; the unlink case event remains. Use `GET /api/v1/evidence/{evidence_id}/custody/verify` to verify a linked chain.
+
+Case timeline events are stored in `case_events`. They are written by the API, not protected by PostgreSQL append-only triggers, and the timeline is not a separate hash chain. The tenant audit log records case mutations. Cross-tenant case identifiers return `404 case.not_found`.
+
+### Case permissions and error codes
+
+`case.read` allows listing, reading, viewing linked evidence and the timeline. `case.manage` allows creating, updating, linking and unlinking. Owners, admins and analysts have `case.manage`; reviewers and auditors are read-only.
+
+| HTTP | Code | Meaning |
+| --- | --- | --- |
+| 404 | `case.not_found` | Case missing or outside tenant scope |
+| 404 | `case.evidence_link_not_found` | Evidence is not linked to this case |
+| 409 | `case.number_taken` | Case number already used in this tenant |
+| 409 | `case.evidence_already_linked` | Evidence record is already linked to this case |
+
 ## Future API surface (not implemented)
 
-Case management (`/cases`), intelligence (`/indicators`), financial (`/transactions`), campaign (`/campaigns`), AI (`/models`) and exchange (`/exchange`) resources remain future work. TAXII 2.1 collections and STIX 2.1 object endpoints belong to Phase 7. Do not design clients against non-existent paths.
+Intelligence (`/indicators`), financial (`/transactions`), campaign (`/campaigns`), AI (`/models`) and exchange (`/exchange`) resources remain future work. TAXII 2.1 collections and STIX 2.1 object endpoints belong to Phase 7. Do not design clients against non-existent paths.

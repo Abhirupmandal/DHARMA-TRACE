@@ -3,13 +3,16 @@ from __future__ import annotations
 import base64
 import uuid
 from collections.abc import Generator
+from pathlib import Path
 
 import pytest
+from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from alembic import command
 from dharma_trace import models  # noqa: F401  (register metadata)
-from dharma_trace.config import Settings
+from dharma_trace.config import Settings, get_settings
 from dharma_trace.db import Base
 from dharma_trace.main import create_app
 
@@ -95,6 +98,25 @@ def csrf_headers(client: TestClient) -> dict[str, str]:
     token = client.cookies.get("dharma_csrf")
     assert token, "CSRF cookie is missing"
     return {"X-CSRF-Token": token}
+
+
+def run_alembic(tmp_path, monkeypatch, action: str, database_name: str = "migration.db") -> None:
+    api_dir = Path(__file__).resolve().parents[1]
+    database_url = f"sqlite+pysqlite:///{(tmp_path / database_name).as_posix()}"
+    monkeypatch.setenv("DHARMA_DATABASE_URL", database_url)
+    monkeypatch.setenv("DHARMA_JWT_SECRET", "migration-test-jwt-secret-longer-than-32-chars")
+    monkeypatch.setenv("DHARMA_MASTER_KEY", MFA_MASTER_KEY)
+    monkeypatch.setenv("DHARMA_MFA_KEY", MFA_SECRET_KEY)
+    get_settings.cache_clear()
+    try:
+        config = Config(str(api_dir / "alembic.ini"))
+        config.set_main_option("script_location", str(api_dir / "alembic"))
+        if action == "upgrade":
+            command.upgrade(config, "head")
+        else:
+            command.downgrade(config, "base")
+    finally:
+        get_settings.cache_clear()
 
 
 def invite_and_accept(

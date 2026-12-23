@@ -28,6 +28,10 @@ from dharma_trace.models import (
     AuditHead,
     AuditOutcome,
     AuthSession,
+    Case,
+    CaseEvent,
+    CaseEventType,
+    CaseEvidenceLink,
     CustodyEventType,
     EvidenceCustodyEvent,
     EvidenceCustodyHead,
@@ -52,6 +56,9 @@ RLS_TABLES = (
     "evidence_records",
     "evidence_custody_events",
     "evidence_custody_heads",
+    "cases",
+    "case_evidence_links",
+    "case_events",
 )
 
 
@@ -69,6 +76,7 @@ class SeedData:
     tenant_b: uuid.UUID
     audit_event_a: uuid.UUID
     evidence_record_b: uuid.UUID
+    custody_event_a: uuid.UUID
 
 
 def _connect(dsn: str) -> psycopg.Connection:
@@ -205,194 +213,158 @@ def _seed_tenants(env: PostgresTestEnv) -> SeedData:
     engine = build_engine(env.admin_url)
     try:
         with Session(engine) as session:
-            tenant_a = Tenant(slug=f"pg-alpha-{suffix}", name="PG Alpha", jurisdiction="IN")
-            tenant_b = Tenant(slug=f"pg-beta-{suffix}", name="PG Beta", jurisdiction="IN")
-            session.add_all([tenant_a, tenant_b])
-            session.flush()
+            tenant_ids: dict[str, uuid.UUID] = {}
+            evidence_ids: dict[str, uuid.UUID] = {}
+            audit_events: dict[str, AuditEvent] = {}
+            custody_events: dict[str, EvidenceCustodyEvent] = {}
+            for key, label in (("a", "Alpha"), ("b", "Beta")):
+                tenant = Tenant(
+                    slug=f"pg-{key}-{suffix}", name=f"PG {label}", jurisdiction="IN"
+                )
+                user = User(
+                    email=f"{key}-{suffix}@example.org",
+                    full_name=f"PG {label} Owner",
+                    password_hash="not-a-real-password-hash",
+                )
+                session.add_all([tenant, user])
+                session.flush()
 
-            user_a = User(
-                email=f"alpha-{suffix}@example.org",
-                full_name="PG Alpha Owner",
-                password_hash="not-a-real-password-hash",
-            )
-            user_b = User(
-                email=f"beta-{suffix}@example.org",
-                full_name="PG Beta Owner",
-                password_hash="not-a-real-password-hash",
-            )
-            session.add_all([user_a, user_b])
-            session.flush()
-
-            session.add_all(
-                [
-                    TenantKey(tenant_id=tenant_a.id, version=1, wrapped_dek=b"wrapped-a"),
-                    TenantKey(tenant_id=tenant_b.id, version=1, wrapped_dek=b"wrapped-b"),
-                    Membership(tenant_id=tenant_a.id, user_id=user_a.id, role=Role.OWNER),
-                    Membership(tenant_id=tenant_b.id, user_id=user_b.id, role=Role.OWNER),
-                    Invitation(
-                        tenant_id=tenant_a.id,
-                        email=f"invite-a-{suffix}@example.org",
-                        role=Role.ANALYST,
-                        token_hash=hashlib.sha256(f"invite-a-{suffix}".encode()).hexdigest(),
-                        expires_at=now + timedelta(days=1),
-                    ),
-                    Invitation(
-                        tenant_id=tenant_b.id,
-                        email=f"invite-b-{suffix}@example.org",
-                        role=Role.ANALYST,
-                        token_hash=hashlib.sha256(f"invite-b-{suffix}".encode()).hexdigest(),
-                        expires_at=now + timedelta(days=1),
-                    ),
-                ]
-            )
-
-            auth_a = AuthSession(
-                tenant_id=tenant_a.id,
-                user_id=user_a.id,
-                amr="pwd",
-                expires_at=now + timedelta(days=1),
-            )
-            auth_b = AuthSession(
-                tenant_id=tenant_b.id,
-                user_id=user_b.id,
-                amr="pwd",
-                expires_at=now + timedelta(days=1),
-            )
-            session.add_all([auth_a, auth_b])
-            session.flush()
-
-            session.add_all(
-                [
+                session.add_all(
+                    [
+                        TenantKey(
+                            tenant_id=tenant.id,
+                            version=1,
+                            wrapped_dek=f"wrapped-{key}".encode(),
+                        ),
+                        Membership(tenant_id=tenant.id, user_id=user.id, role=Role.OWNER),
+                        Invitation(
+                            tenant_id=tenant.id,
+                            email=f"invite-{key}-{suffix}@example.org",
+                            role=Role.ANALYST,
+                            token_hash=hashlib.sha256(f"invite-{key}-{suffix}".encode()).hexdigest(),
+                            expires_at=now + timedelta(days=1),
+                        ),
+                    ]
+                )
+                auth = AuthSession(
+                    tenant_id=tenant.id,
+                    user_id=user.id,
+                    amr="pwd",
+                    expires_at=now + timedelta(days=1),
+                )
+                session.add(auth)
+                session.flush()
+                session.add(
                     RefreshToken(
-                        session_id=auth_a.id,
-                        tenant_id=tenant_a.id,
-                        user_id=user_a.id,
-                        token_hash=hashlib.sha256(f"refresh-a-{suffix}".encode()).hexdigest(),
+                        session_id=auth.id,
+                        tenant_id=tenant.id,
+                        user_id=user.id,
+                        token_hash=hashlib.sha256(f"refresh-{key}-{suffix}".encode()).hexdigest(),
                         expires_at=now + timedelta(days=1),
-                    ),
-                    RefreshToken(
-                        session_id=auth_b.id,
-                        tenant_id=tenant_b.id,
-                        user_id=user_b.id,
-                        token_hash=hashlib.sha256(f"refresh-b-{suffix}".encode()).hexdigest(),
-                        expires_at=now + timedelta(days=1),
-                    ),
-                ]
-            )
+                    )
+                )
 
-            audit_hash_a = hashlib.sha256(f"audit-a-{suffix}".encode()).hexdigest()
-            audit_hash_b = hashlib.sha256(f"audit-b-{suffix}".encode()).hexdigest()
-            audit_a = AuditEvent(
-                tenant_id=tenant_a.id,
-                sequence=1,
-                actor_user_id=user_a.id,
-                actor_type="user",
-                action="test.seeded",
-                resource_type="test",
-                resource_id=str(tenant_a.id),
-                outcome=AuditOutcome.SUCCESS,
-                details={"seed": True},
-                prev_hash="0" * 64,
-                event_hash=audit_hash_a,
-            )
-            audit_b = AuditEvent(
-                tenant_id=tenant_b.id,
-                sequence=1,
-                actor_user_id=user_b.id,
-                actor_type="user",
-                action="test.seeded",
-                resource_type="test",
-                resource_id=str(tenant_b.id),
-                outcome=AuditOutcome.SUCCESS,
-                details={"seed": True},
-                prev_hash="0" * 64,
-                event_hash=audit_hash_b,
-            )
-            session.add_all(
-                [
-                    AuditHead(
-                        tenant_id=tenant_a.id,
-                        last_sequence=1,
-                        last_hash=audit_hash_a,
-                    ),
-                    AuditHead(
-                        tenant_id=tenant_b.id,
-                        last_sequence=1,
-                        last_hash=audit_hash_b,
-                    ),
-                    audit_a,
-                    audit_b,
-                ]
-            )
+                audit_hash = hashlib.sha256(f"audit-{key}-{suffix}".encode()).hexdigest()
+                audit = AuditEvent(
+                    tenant_id=tenant.id,
+                    sequence=1,
+                    actor_user_id=user.id,
+                    actor_type="user",
+                    action="test.seeded",
+                    resource_type="test",
+                    resource_id=str(tenant.id),
+                    outcome=AuditOutcome.SUCCESS,
+                    details={"seed": True},
+                    prev_hash="0" * 64,
+                    event_hash=audit_hash,
+                )
+                session.add_all(
+                    [
+                        AuditHead(
+                            tenant_id=tenant.id, last_sequence=1, last_hash=audit_hash
+                        ),
+                        audit,
+                    ]
+                )
 
-            evidence_a = EvidenceRecord(
-                tenant_id=tenant_a.id,
-                title="PG evidence A",
-                content_type="text/plain",
-                size_bytes=4,
-                sha256_digest=hashlib.sha256(f"evidence-a-{suffix}".encode()).hexdigest(),
-                storage_uri=f"tenant-store://{tenant_a.id}/evidence/{uuid.uuid4()}",
-                storage_key_version=1,
-                created_by_user_id=user_a.id,
-            )
-            evidence_b = EvidenceRecord(
-                tenant_id=tenant_b.id,
-                title="PG evidence B",
-                content_type="text/plain",
-                size_bytes=4,
-                sha256_digest=hashlib.sha256(f"evidence-b-{suffix}".encode()).hexdigest(),
-                storage_uri=f"tenant-store://{tenant_b.id}/evidence/{uuid.uuid4()}",
-                storage_key_version=1,
-                created_by_user_id=user_b.id,
-            )
-            session.add_all([evidence_a, evidence_b])
+                evidence = EvidenceRecord(
+                    tenant_id=tenant.id,
+                    title=f"PG evidence {key.upper()}",
+                    content_type="text/plain",
+                    size_bytes=4,
+                    sha256_digest=hashlib.sha256(
+                        f"evidence-{key}-{suffix}".encode()
+                    ).hexdigest(),
+                    storage_uri=f"tenant-store://{tenant.id}/evidence/{uuid.uuid4()}",
+                    storage_key_version=1,
+                    created_by_user_id=user.id,
+                )
+                session.add(evidence)
+                session.flush()
+
+                case = Case(
+                    tenant_id=tenant.id,
+                    case_number=f"PG-CASE-{key.upper()}-{suffix}",
+                    title=f"PG case {key.upper()}",
+                    created_by_user_id=user.id,
+                )
+                session.add(case)
+                session.flush()
+                session.add_all(
+                    [
+                        CaseEvidenceLink(
+                            tenant_id=tenant.id,
+                            case_id=case.id,
+                            evidence_id=evidence.id,
+                            linked_by_user_id=user.id,
+                        ),
+                        CaseEvent(
+                            tenant_id=tenant.id,
+                            case_id=case.id,
+                            event_type=CaseEventType.CASE_CREATED,
+                            actor_user_id=user.id,
+                            details={"seed": True},
+                        ),
+                    ]
+                )
+
+                custody_hash = hashlib.sha256(f"custody-{key}-{suffix}".encode()).hexdigest()
+                custody_event = EvidenceCustodyEvent(
+                    tenant_id=tenant.id,
+                    evidence_id=evidence.id,
+                    sequence=1,
+                    event_type=CustodyEventType.INGESTED,
+                    actor_user_id=user.id,
+                    details={"seed": True},
+                    prev_hash="0" * 64,
+                    event_hash=custody_hash,
+                )
+                session.add_all(
+                    [
+                        EvidenceCustodyHead(
+                            evidence_id=evidence.id,
+                            tenant_id=tenant.id,
+                            last_sequence=1,
+                            last_hash=custody_hash,
+                        ),
+                        custody_event,
+                    ]
+                )
+                tenant_ids[key] = tenant.id
+                evidence_ids[key] = evidence.id
+                audit_events[key] = audit
+                custody_events[key] = custody_event
+
             session.flush()
-
-            custody_hash_a = hashlib.sha256(f"custody-a-{suffix}".encode()).hexdigest()
-            custody_hash_b = hashlib.sha256(f"custody-b-{suffix}".encode()).hexdigest()
-            session.add_all(
-                [
-                    EvidenceCustodyHead(
-                        evidence_id=evidence_a.id,
-                        tenant_id=tenant_a.id,
-                        last_sequence=1,
-                        last_hash=custody_hash_a,
-                    ),
-                    EvidenceCustodyHead(
-                        evidence_id=evidence_b.id,
-                        tenant_id=tenant_b.id,
-                        last_sequence=1,
-                        last_hash=custody_hash_b,
-                    ),
-                    EvidenceCustodyEvent(
-                        tenant_id=tenant_a.id,
-                        evidence_id=evidence_a.id,
-                        sequence=1,
-                        event_type=CustodyEventType.INGESTED,
-                        actor_user_id=user_a.id,
-                        details={"seed": True},
-                        prev_hash="0" * 64,
-                        event_hash=custody_hash_a,
-                    ),
-                    EvidenceCustodyEvent(
-                        tenant_id=tenant_b.id,
-                        evidence_id=evidence_b.id,
-                        sequence=1,
-                        event_type=CustodyEventType.INGESTED,
-                        actor_user_id=user_b.id,
-                        details={"seed": True},
-                        prev_hash="0" * 64,
-                        event_hash=custody_hash_b,
-                    ),
-                ]
+            seed = SeedData(
+                tenant_a=tenant_ids["a"],
+                tenant_b=tenant_ids["b"],
+                audit_event_a=audit_events["a"].id,
+                evidence_record_b=evidence_ids["b"],
+                custody_event_a=custody_events["a"].id,
             )
             session.commit()
-            return SeedData(
-                tenant_a=tenant_a.id,
-                tenant_b=tenant_b.id,
-                audit_event_a=audit_a.id,
-                evidence_record_b=evidence_b.id,
-            )
+            return seed
     finally:
         engine.dispose()
 
@@ -410,13 +382,16 @@ def test_postgres_rls_isolates_tenants_at_database_layer(postgres_env):
             assert role_flags.rolsuper is False
             assert role_flags.rolbypassrls is False
 
-            owner = session.scalar(
-                text(
-                    "SELECT pg_get_userbyid(relowner) FROM pg_class "
-                    "WHERE relname = 'audit_events' AND relnamespace = 'public'::regnamespace"
-                )
+            owners = dict(
+                session.execute(
+                    text(
+                        "SELECT relname, pg_get_userbyid(relowner) FROM pg_class "
+                        "WHERE relnamespace = 'public'::regnamespace AND relname = ANY(:tables)"
+                    ),
+                    {"tables": list(RLS_TABLES)},
+                ).all()
             )
-            assert owner != postgres_env.role
+            assert all(owner != postgres_env.role for owner in owners.values())
 
             public_tables = session.execute(
                 text(
@@ -526,40 +501,57 @@ def test_postgres_rls_isolates_tenants_at_database_layer(postgres_env):
         admin_engine.dispose()
 
 
-def test_postgres_append_only_audit_triggers(postgres_env):
+def test_postgres_append_only_triggers(postgres_env):
     seed = _seed_tenants(postgres_env)
     engine = build_engine(postgres_env.admin_url)
     try:
         with Session(engine) as session:
-            triggers = set(
-                session.scalars(
-                    text(
-                        "SELECT tgname FROM pg_trigger "
-                        "WHERE tgrelid = 'audit_events'::regclass AND NOT tgisinternal"
-                    )
-                ).all()
-            )
-            assert triggers == {
-                "audit_events_no_update_delete",
-                "audit_events_no_truncate",
+            trigger_sets = {
+                "audit_events": {
+                    "audit_events_no_update_delete",
+                    "audit_events_no_truncate",
+                },
+                "evidence_custody_events": {
+                    "evidence_custody_events_no_update_delete",
+                    "evidence_custody_events_no_truncate",
+                },
             }
-            session.rollback()
-
-            with pytest.raises(DBAPIError, match="audit_events is append-only"):
-                session.execute(
-                    update(AuditEvent)
-                    .where(AuditEvent.id == seed.audit_event_a)
-                    .values(details={"tampered": True})
+            for table, expected in trigger_sets.items():
+                triggers = set(
+                    session.scalars(
+                        text(
+                            "SELECT tgname FROM pg_trigger "
+                            "WHERE tgrelid = :table::regclass AND NOT tgisinternal"
+                        ),
+                        {"table": table},
+                    ).all()
                 )
+                assert triggers == expected, table
             session.rollback()
 
-            with pytest.raises(DBAPIError, match="audit_events is append-only"):
-                session.execute(delete(AuditEvent).where(AuditEvent.id == seed.audit_event_a))
-            session.rollback()
-
-            with pytest.raises(DBAPIError, match="audit_events is append-only"):
-                session.execute(text("TRUNCATE TABLE audit_events"))
-            session.rollback()
+            immutable_cases = (
+                (AuditEvent, seed.audit_event_a, "audit_events", "audit_events is append-only"),
+                (
+                    EvidenceCustodyEvent,
+                    seed.custody_event_a,
+                    "evidence_custody_events",
+                    "evidence_custody_events is append-only",
+                ),
+            )
+            for model, event_id, table, message in immutable_cases:
+                with pytest.raises(DBAPIError, match=message):
+                    session.execute(
+                        update(model)
+                        .where(model.id == event_id)
+                        .values(details={"tampered": True})
+                    )
+                session.rollback()
+                with pytest.raises(DBAPIError, match=message):
+                    session.execute(delete(model).where(model.id == event_id))
+                session.rollback()
+                with pytest.raises(DBAPIError, match=message):
+                    session.execute(text(f"TRUNCATE TABLE {table}"))
+                session.rollback()
 
             event = session.get(AuditEvent, seed.audit_event_a)
             assert event is not None

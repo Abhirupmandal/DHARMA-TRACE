@@ -57,13 +57,28 @@ def compute_custody_event_hash(
 
 
 def _require_evidence(
-    db: Session, tenant_id: uuid.UUID, evidence_id: uuid.UUID
+    db: Session, tenant_id: uuid.UUID, evidence_id: uuid.UUID, *, for_update: bool = False
 ) -> EvidenceRecord:
     set_tenant_context(db, tenant_id)
-    record = db.get(EvidenceRecord, evidence_id)
+    record = db.get(EvidenceRecord, evidence_id, with_for_update=for_update)
     if record is None or record.tenant_id != tenant_id:
         raise AppError(404, "evidence.not_found", "Evidence record not found")
     return record
+
+
+def _events_for(
+    db: Session, tenant_id: uuid.UUID, evidence_id: uuid.UUID
+) -> list[EvidenceCustodyEvent]:
+    return list(
+        db.scalars(
+            select(EvidenceCustodyEvent)
+            .where(
+                EvidenceCustodyEvent.tenant_id == tenant_id,
+                EvidenceCustodyEvent.evidence_id == evidence_id,
+            )
+            .order_by(EvidenceCustodyEvent.sequence.asc())
+        )
+    )
 
 
 def append_custody_event(
@@ -83,10 +98,7 @@ def append_custody_event(
     must keep this in the same transaction as the custody change.
     """
 
-    set_tenant_context(db, tenant_id)
-    record = db.get(EvidenceRecord, evidence_id, with_for_update=True)
-    if record is None or record.tenant_id != tenant_id:
-        raise AppError(404, "evidence.not_found", "Evidence record not found")
+    _require_evidence(db, tenant_id, evidence_id, for_update=True)
 
     head = db.get(EvidenceCustodyHead, evidence_id, with_for_update=True)
     if head is None:
@@ -139,16 +151,7 @@ def list_custody_events(
     """Return the custody chain for one evidence record in sequence order."""
 
     _require_evidence(db, tenant_id, evidence_id)
-    return list(
-        db.scalars(
-            select(EvidenceCustodyEvent)
-            .where(
-                EvidenceCustodyEvent.tenant_id == tenant_id,
-                EvidenceCustodyEvent.evidence_id == evidence_id,
-            )
-            .order_by(EvidenceCustodyEvent.sequence.asc())
-        )
-    )
+    return _events_for(db, tenant_id, evidence_id)
 
 
 def verify_custody_chain(
@@ -158,7 +161,7 @@ def verify_custody_chain(
 
     _require_evidence(db, tenant_id, evidence_id)
     head = db.get(EvidenceCustodyHead, evidence_id)
-    events = list_custody_events(db, tenant_id, evidence_id)
+    events = _events_for(db, tenant_id, evidence_id)
     expected_sequence = 1
     previous_hash = GENESIS_HASH
     first_invalid: int | None = None

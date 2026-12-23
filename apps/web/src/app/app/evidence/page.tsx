@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { useSession } from "@/components/SessionProvider";
 import {
@@ -16,6 +16,9 @@ import {
 import { ApiError, apiFetch } from "@/lib/api";
 import { ROLE_LABELS, formatDateTime, shortId } from "@/lib/format";
 import type {
+  CustodyEvent,
+  CustodyList,
+  CustodyVerifyResponse,
   EvidenceIngestResponse,
   EvidenceList,
   EvidenceRecord,
@@ -48,6 +51,321 @@ function failureReasonLabel(reason: string | null): string {
   return FAILURE_REASONS[reason] ?? `The original failed its integrity check (${reason}).`;
 }
 
+const CUSTODY_EVENT_LABELS: Record<string, string> = {
+  ingested: "Ingested",
+  accessed: "Accessed",
+  verified: "Verified",
+  exported: "Exported",
+  transferred: "Transferred",
+};
+
+function custodyEventLabel(eventType: string): string {
+  return CUSTODY_EVENT_LABELS[eventType] ?? eventType;
+}
+
+function formatDetails(details: Record<string, unknown>): string {
+  const entries = Object.entries(details);
+  if (entries.length === 0) return "—";
+  return entries
+    .map(([key, value]) => {
+      const rendered = typeof value === "string" ? value : JSON.stringify(value);
+      return `${key}: ${rendered}`;
+    })
+    .join(" · ");
+}
+
+function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T> {
+  if (!(key in record)) return record;
+  const next = { ...record };
+  delete next[key];
+  return next;
+}
+
+function EvidenceVerifyBanner({ result }: { result: EvidenceVerifyResponse }) {
+  return (
+    <div
+      className={`rounded-md border p-4 text-sm leading-6 ${
+        result.digest_matches
+          ? "border-signal-green/25 bg-signal-green/10 text-signal-green"
+          : "border-signal-red/30 bg-signal-red/10 text-signal-red"
+      }`}
+      role="status"
+    >
+      <p className="font-semibold">
+        {result.digest_matches ? "Evidence integrity verified" : "Evidence integrity check failed"}
+      </p>
+      <p className="mt-1">
+        {result.digest_matches
+          ? "The stored original was decrypted, its SHA-256 digest matched the recorded digest and the original remains preserved."
+          : failureReasonLabel(result.failure_reason)}
+      </p>
+      <dl className="mt-3 grid gap-2 text-xs lg:grid-cols-2">
+        <div>
+          <dt className="font-semibold uppercase tracking-wide opacity-80">Stored digest</dt>
+          <dd className="break-all font-mono">{result.stored_digest}</dd>
+        </div>
+        <div>
+          <dt className="font-semibold uppercase tracking-wide opacity-80">Computed digest</dt>
+          <dd className="break-all font-mono">{result.computed_digest ?? "Not available"}</dd>
+        </div>
+        <div>
+          <dt className="font-semibold uppercase tracking-wide opacity-80">Verified at</dt>
+          <dd>{formatDateTime(result.verified_at)}</dd>
+        </div>
+        <div>
+          <dt className="font-semibold uppercase tracking-wide opacity-80">Custody event</dt>
+          <dd className="break-all font-mono">{result.custody_event_id}</dd>
+        </div>
+      </dl>
+      {!result.digest_matches ? (
+        <p className="mt-3 text-xs font-semibold">
+          Treat this original as untrusted. The failed verification is recorded in the custody chain and audit trail.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+interface CustodyChainPanelProps {
+  record: EvidenceRecord;
+  chain: CustodyEvent[] | undefined;
+  loading: boolean;
+  error: unknown;
+  verifying: boolean;
+  verifyResult: CustodyVerifyResponse | undefined;
+  verifyError: unknown;
+  canVerify: boolean;
+  onReload: () => void;
+  onVerify: () => void;
+}
+
+function CustodyChainPanel({
+  record,
+  chain,
+  loading,
+  error,
+  verifying,
+  verifyResult,
+  verifyError,
+  canVerify,
+  onReload,
+  onVerify,
+}: CustodyChainPanelProps) {
+  const broken = verifyResult !== undefined && !verifyResult.valid;
+  const firstInvalid = broken ? verifyResult.first_invalid_sequence : null;
+  const missingNode =
+    broken && firstInvalid !== null && chain !== undefined && firstInvalid > chain.length;
+  const eventCount = chain?.length ?? 0;
+
+  function markerClasses(sequence: number): string {
+    if (!verifyResult) return "border-paper-400 bg-paper-100 text-ink-600";
+    if (verifyResult.valid) return "border-signal-green bg-signal-green text-white";
+    if (firstInvalid !== null && sequence === firstInvalid) {
+      return "border-signal-red bg-signal-red text-white";
+    }
+    if (firstInvalid !== null && sequence > firstInvalid) {
+      return "border-amber-500 bg-amber-50 text-amber-700";
+    }
+    return "border-signal-green bg-signal-green text-white";
+  }
+
+  return (
+    <tr className="bg-paper-100/40">
+      <td colSpan={7} className="px-4 py-4">
+        <div className="space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <p className="eyebrow">Custody timeline</p>
+              <p className="mt-1 text-sm text-ink-700">
+                Ordered custody events for <span className="font-semibold">{record.title}</span>. Each event
+                hash covers the previous event hash, starting from a zero hash.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {verifyResult ? (
+                <Badge tone={verifyResult.valid ? "green" : "red"}>
+                  {verifyResult.valid ? "Chain verified" : "Chain broken"}
+                </Badge>
+              ) : (
+                <Badge tone="neutral">Not verified</Badge>
+              )}
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={loading}
+                onClick={onReload}
+              >
+                {loading ? <Spinner /> : null}
+                Reload events
+              </button>
+              {canVerify ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={verifying}
+                  onClick={onVerify}
+                >
+                  {verifying ? <Spinner /> : null}
+                  {verifying ? "Verifying…" : "Verify chain"}
+                </button>
+              ) : (
+                <span className="self-center text-xs text-ink-500">
+                  Chain verification requires evidence.verify
+                </span>
+              )}
+            </div>
+          </div>
+
+          {verifyError ? <ErrorState error={verifyError} onRetry={onVerify} /> : null}
+
+          {verifyResult?.valid ? (
+            <div
+              className="rounded-md border border-signal-green/25 bg-signal-green/10 p-4 text-sm leading-6 text-signal-green"
+              role="status"
+            >
+              <p className="font-semibold">Custody chain verified</p>
+              <p className="mt-1">
+                Recomputed {verifyResult.checked_events} event
+                {verifyResult.checked_events === 1 ? "" : "s"} and matched the stored head at sequence #
+                {verifyResult.head_sequence}.
+              </p>
+              {verifyResult.computed_last_hash ? (
+                <p className="mt-2 break-all font-mono text-[11px]">
+                  Last computed hash: {verifyResult.computed_last_hash}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {broken && verifyResult ? (
+            <div
+              className="rounded-md border border-signal-red/30 bg-signal-red/10 p-4 text-sm leading-6 text-signal-red"
+              role="alert"
+            >
+              <p className="font-semibold">Custody chain broken</p>
+              <p className="mt-1">
+                The stored custody events do not match their recomputed hashes or the recorded chain head.
+                Treat this evidence record as untrusted and investigate before relying on it.
+              </p>
+              <dl className="mt-3 grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <dt className="font-semibold uppercase tracking-wide opacity-80">First invalid sequence</dt>
+                  <dd className="font-mono">#{firstInvalid ?? "?"}</dd>
+                </div>
+                <div>
+                  <dt className="font-semibold uppercase tracking-wide opacity-80">Events passing check</dt>
+                  <dd className="font-mono">
+                    {verifyResult.checked_events} of {eventCount}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-semibold uppercase tracking-wide opacity-80">Recorded head sequence</dt>
+                  <dd className="font-mono">#{verifyResult.head_sequence}</dd>
+                </div>
+                <div>
+                  <dt className="font-semibold uppercase tracking-wide opacity-80">Events returned</dt>
+                  <dd className="font-mono">{eventCount}</dd>
+                </div>
+              </dl>
+              {verifyResult.computed_last_hash ? (
+                <p className="mt-3 break-all font-mono text-[11px]">
+                  Last valid computed hash: {verifyResult.computed_last_hash}
+                </p>
+              ) : null}
+              <p className="mt-3 text-xs font-semibold">
+                Do not use this chain as proof of custody until the break is investigated.
+              </p>
+            </div>
+          ) : null}
+
+          {error ? <ErrorState error={error} onRetry={onReload} /> : null}
+          {loading && !chain ? <LoadingBlock label="Loading custody events" /> : null}
+          {!loading && !error && chain && chain.length === 0 ? (
+            <EmptyState
+              title="No custody events"
+              description="This evidence record has no custody events recorded yet."
+            />
+          ) : null}
+          {chain && chain.length > 0 ? (
+            <ol className="relative ml-2 space-y-3 border-l-2 border-paper-300 pl-5" aria-label="Custody timeline">
+              {chain.map((event) => {
+                const isBrokenEvent = broken && firstInvalid === event.sequence;
+                const isAfterBreak = broken && firstInvalid !== null && event.sequence > firstInvalid;
+                return (
+                  <li key={event.id} className="relative">
+                    <span
+                      aria-hidden="true"
+                      className={`absolute -left-[31px] top-3 flex h-6 w-6 items-center justify-center rounded-full border-2 text-[10px] font-semibold ${markerClasses(event.sequence)}`}
+                    >
+                      {event.sequence}
+                    </span>
+                    <div
+                      className={`rounded-md border p-3 ${
+                        isBrokenEvent
+                          ? "border-signal-red/50 bg-signal-red/5"
+                          : "border-paper-300 bg-paper-50"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge tone="neutral">#{event.sequence}</Badge>
+                        <Badge tone={event.event_type === "verified" ? "green" : "teal"}>
+                          {custodyEventLabel(event.event_type)}
+                        </Badge>
+                        {isBrokenEvent ? <Badge tone="red">Chain breaks here</Badge> : null}
+                        {isAfterBreak ? <Badge tone="amber">Not verified</Badge> : null}
+                        <span className="text-xs text-ink-600">{formatDateTime(event.occurred_at)}</span>
+                        {event.actor_user_id ? (
+                          <span className="font-mono text-[10px] text-ink-500">
+                            actor {shortId(event.actor_user_id, 12)}
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="mt-2 break-words text-xs text-ink-700">{formatDetails(event.details)}</p>
+                      <dl className="mt-2 grid gap-2 text-[11px] lg:grid-cols-2">
+                        <div>
+                          <dt className="font-semibold uppercase tracking-wide text-ink-500">Previous hash</dt>
+                          <dd className="break-all font-mono text-ink-700">{event.prev_hash}</dd>
+                        </div>
+                        <div>
+                          <dt className="font-semibold uppercase tracking-wide text-ink-500">Event hash</dt>
+                          <dd className="break-all font-mono text-ink-700">{event.event_hash}</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  </li>
+                );
+              })}
+              {missingNode && firstInvalid !== null ? (
+                <li className="relative">
+                  <span
+                    aria-hidden="true"
+                    className="absolute -left-[31px] top-3 flex h-6 w-6 items-center justify-center rounded-full border-2 border-signal-red bg-signal-red text-[10px] font-semibold text-white"
+                  >
+                    !
+                  </span>
+                  <div className="rounded-md border border-signal-red/40 bg-signal-red/5 p-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone="red">Chain breaks here</Badge>
+                      <span className="text-xs font-semibold text-signal-red">
+                        Expected event #{firstInvalid}
+                      </span>
+                    </div>
+                    <p className="mt-2 text-xs leading-5 text-ink-700">
+                      {firstInvalid === verifyResult?.head_sequence
+                        ? `The stored chain head is at sequence #${verifyResult?.head_sequence}, but only ${eventCount} event${eventCount === 1 ? "" : "s"} ${eventCount === 1 ? "exists" : "exist"}. A trailing custody event may be missing.`
+                        : `The stored chain head does not match the recomputed hash after ${eventCount} event${eventCount === 1 ? "" : "s"}.`}
+                    </p>
+                  </div>
+                </li>
+              ) : null}
+            </ol>
+          ) : null}
+        </div>
+      </td>
+    </tr>
+  );
+}
+
 export default function EvidencePage() {
   const { me } = useSession();
   const canRead = me?.permissions.includes("evidence.read") ?? false;
@@ -74,6 +392,14 @@ export default function EvidencePage() {
   const [verifyErrors, setVerifyErrors] = useState<Record<string, unknown>>({});
   const [lastVerifiedId, setLastVerifiedId] = useState<string | null>(null);
   const [lastVerifyErrorId, setLastVerifyErrorId] = useState<string | null>(null);
+
+  const [custodyOpenId, setCustodyOpenId] = useState<string | null>(null);
+  const [custodyEvents, setCustodyEvents] = useState<Record<string, CustodyEvent[]>>({});
+  const [custodyLoadingId, setCustodyLoadingId] = useState<string | null>(null);
+  const [custodyErrors, setCustodyErrors] = useState<Record<string, unknown>>({});
+  const [custodyVerifyingId, setCustodyVerifyingId] = useState<string | null>(null);
+  const [custodyVerifyResults, setCustodyVerifyResults] = useState<Record<string, CustodyVerifyResponse>>({});
+  const [custodyVerifyErrors, setCustodyVerifyErrors] = useState<Record<string, unknown>>({});
 
   const loadEvidence = useCallback(async () => {
     if (!canRead) return;
@@ -137,6 +463,7 @@ export default function EvidencePage() {
 
   async function handleUpload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (uploading) return;
     setUploadError(null);
     setUploadResult(null);
     if (!selectedFile) {
@@ -183,12 +510,9 @@ export default function EvidencePage() {
   }
 
   async function verifyEvidence(record: EvidenceRecord) {
+    if (verifyingId === record.id) return;
     setVerifyingId(record.id);
-    setVerifyErrors((current) => {
-      const next = { ...current };
-      delete next[record.id];
-      return next;
-    });
+    setVerifyErrors((current) => withoutKey(current, record.id));
     setLastVerifyErrorId(null);
     try {
       const result = await apiFetch<EvidenceVerifyResponse>(`/evidence/${record.id}/verify`, {
@@ -196,16 +520,50 @@ export default function EvidencePage() {
       });
       setVerifyResults((current) => ({ ...current, [record.id]: result }));
       setLastVerifiedId(record.id);
+      if (custodyOpenId === record.id) void loadCustody(record.id);
     } catch (caught) {
-      setVerifyResults((current) => {
-        const next = { ...current };
-        delete next[record.id];
-        return next;
-      });
+      setVerifyResults((current) => withoutKey(current, record.id));
       setVerifyErrors((current) => ({ ...current, [record.id]: caught }));
       setLastVerifyErrorId(record.id);
     } finally {
       setVerifyingId(null);
+    }
+  }
+
+  async function loadCustody(evidenceId: string) {
+    setCustodyLoadingId(evidenceId);
+    setCustodyErrors((current) => withoutKey(current, evidenceId));
+    try {
+      const data = await apiFetch<CustodyList>(`/evidence/${evidenceId}/custody`);
+      setCustodyEvents((current) => ({ ...current, [evidenceId]: data.items }));
+    } catch (caught) {
+      setCustodyErrors((current) => ({ ...current, [evidenceId]: caught }));
+    } finally {
+      setCustodyLoadingId((current) => (current === evidenceId ? null : current));
+    }
+  }
+
+  function toggleCustody(record: EvidenceRecord) {
+    if (custodyOpenId === record.id) {
+      setCustodyOpenId(null);
+      return;
+    }
+    setCustodyOpenId(record.id);
+    void loadCustody(record.id);
+  }
+
+  async function verifyCustody(record: EvidenceRecord) {
+    if (custodyVerifyingId === record.id) return;
+    setCustodyVerifyingId(record.id);
+    setCustodyVerifyErrors((current) => withoutKey(current, record.id));
+    try {
+      const result = await apiFetch<CustodyVerifyResponse>(`/evidence/${record.id}/custody/verify`);
+      setCustodyVerifyResults((current) => ({ ...current, [record.id]: result }));
+    } catch (caught) {
+      setCustodyVerifyResults((current) => withoutKey(current, record.id));
+      setCustodyVerifyErrors((current) => ({ ...current, [record.id]: caught }));
+    } finally {
+      setCustodyVerifyingId((current) => (current === record.id ? null : current));
     }
   }
 
@@ -381,50 +739,7 @@ export default function EvidencePage() {
         </div>
       ) : null}
 
-      {lastVerified ? (
-        <div
-          className={`rounded-md border p-4 text-sm leading-6 ${
-            lastVerified.digest_matches
-              ? "border-signal-green/25 bg-signal-green/10 text-signal-green"
-              : "border-signal-red/30 bg-signal-red/10 text-signal-red"
-          }`}
-          role="status"
-        >
-          <p className="font-semibold">
-            {lastVerified.digest_matches
-              ? "Evidence integrity verified"
-              : "Evidence integrity check failed"}
-          </p>
-          <p className="mt-1">
-            {lastVerified.digest_matches
-              ? "The stored original was decrypted, its SHA-256 digest matched the recorded digest and the original remains preserved."
-              : failureReasonLabel(lastVerified.failure_reason)}
-          </p>
-          <dl className="mt-3 grid gap-2 text-xs lg:grid-cols-2">
-            <div>
-              <dt className="font-semibold uppercase tracking-wide opacity-80">Stored digest</dt>
-              <dd className="break-all font-mono">{lastVerified.stored_digest}</dd>
-            </div>
-            <div>
-              <dt className="font-semibold uppercase tracking-wide opacity-80">Computed digest</dt>
-              <dd className="break-all font-mono">{lastVerified.computed_digest ?? "Not available"}</dd>
-            </div>
-            <div>
-              <dt className="font-semibold uppercase tracking-wide opacity-80">Verified at</dt>
-              <dd>{formatDateTime(lastVerified.verified_at)}</dd>
-            </div>
-            <div>
-              <dt className="font-semibold uppercase tracking-wide opacity-80">Custody event</dt>
-              <dd className="break-all font-mono">{lastVerified.custody_event_id}</dd>
-            </div>
-          </dl>
-          {!lastVerified.digest_matches ? (
-            <p className="mt-3 text-xs font-semibold">
-              Treat this original as untrusted. The failed verification is recorded in the custody chain and audit trail.
-            </p>
-          ) : null}
-        </div>
-      ) : null}
+      {lastVerified ? <EvidenceVerifyBanner result={lastVerified} /> : null}
 
       <section className="card overflow-hidden" aria-labelledby="evidence-list-heading">
         <div className="flex flex-col gap-3 border-b border-paper-300 bg-paper-100/50 px-4 py-4 sm:flex-row sm:items-end sm:justify-between sm:px-5">
@@ -469,7 +784,7 @@ export default function EvidencePage() {
 
         {records.length > 0 ? (
           <div className="overflow-x-auto">
-            <table className="data-table min-w-[1080px]">
+            <table className="data-table min-w-[840px]">
               <thead>
                 <tr>
                   <th scope="col">Evidence</th>
@@ -487,11 +802,19 @@ export default function EvidencePage() {
                   const rowError = verifyErrors[record.id];
                   const isExpanded = lastVerifiedId === record.id || lastVerifyErrorId === record.id;
                   const verifying = verifyingId === record.id;
+                  const custodyOpen = custodyOpenId === record.id;
+                  const chain = custodyEvents[record.id];
+                  const custodyError = custodyErrors[record.id];
+                  const custodyLoading = custodyLoadingId === record.id;
+                  const custodyVerifying = custodyVerifyingId === record.id;
+                  const chainVerify = custodyVerifyResults[record.id];
+                  const chainVerifyError = custodyVerifyErrors[record.id];
                   return (
-                    <tr key={record.id} className={isExpanded ? "bg-paper-100/50" : undefined}>
+                    <Fragment key={record.id}>
+                    <tr className={isExpanded ? "bg-paper-100/50" : undefined}>
                       <td>
                         <p className="font-semibold text-ink">{record.title}</p>
-                        <p className="mt-0.5 font-mono text-[10px] text-ink-500">
+                        <p className="mt-0.5 break-all font-mono text-[10px] text-ink-500">
                           {record.id} · {record.content_type}
                         </p>
                         <div className="mt-1 flex flex-wrap gap-1.5">
@@ -537,21 +860,45 @@ export default function EvidencePage() {
                         )}
                       </td>
                       <td className="text-right">
-                        {canVerify ? (
+                        <div className="flex flex-wrap justify-end gap-2">
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
-                            disabled={verifying}
-                            onClick={() => void verifyEvidence(record)}
+                            onClick={() => toggleCustody(record)}
+                            aria-expanded={custodyOpen}
                           >
-                            {verifying ? <Spinner /> : null}
-                            {verifying ? "Verifying…" : "Verify"}
+                            {custodyOpen ? "Hide timeline" : "Custody timeline"}
                           </button>
-                        ) : (
-                          <span className="text-xs text-ink-500">Read only</span>
-                        )}
+                          {canVerify ? (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              disabled={verifying}
+                              onClick={() => void verifyEvidence(record)}
+                            >
+                              {verifying ? <Spinner /> : null}
+                              {verifying ? "Verifying…" : "Verify"}
+                            </button>
+                          ) : null}
+                        </div>
+                        {!canVerify ? <span className="mt-1 block text-xs text-ink-500">Read only</span> : null}
                       </td>
                     </tr>
+                    {custodyOpen ? (
+                      <CustodyChainPanel
+                        record={record}
+                        chain={chain}
+                        loading={custodyLoading}
+                        error={custodyError}
+                        verifying={custodyVerifying}
+                        verifyResult={chainVerify}
+                        verifyError={chainVerifyError}
+                        canVerify={canVerify}
+                        onReload={() => void loadCustody(record.id)}
+                        onVerify={() => void verifyCustody(record)}
+                      />
+                    ) : null}
+                    </Fragment>
                   );
                 })}
               </tbody>

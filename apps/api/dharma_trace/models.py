@@ -12,6 +12,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy import Enum as SAEnum
@@ -278,6 +279,20 @@ class AuditEvent(Base):
     prev_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
 
+class CaseStatus(StrEnum):
+    OPEN = "open"
+    UNDER_REVIEW = "under_review"
+    CLOSED = "closed"
+
+
+class CaseEventType(StrEnum):
+    CASE_CREATED = "case_created"
+    CASE_UPDATED = "case_updated"
+    STATUS_CHANGED = "status_changed"
+    EVIDENCE_LINKED = "evidence_linked"
+    EVIDENCE_UNLINKED = "evidence_unlinked"
+
+
 class EvidenceStatus(StrEnum):
     ACTIVE = "active"
     ARCHIVED = "archived"
@@ -334,6 +349,108 @@ class EvidenceRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(
         UTCDateTime, default=utcnow, onupdate=utcnow, nullable=False
     )
+
+
+class Case(Base):
+    """Tenant-scoped investigation case.
+
+    Cases group evidence records without changing the evidence originals or
+    their custody chains. `case_number` is unique per tenant and is separate
+    from the free-text `evidence_records.case_reference` captured at ingest.
+    """
+
+    __tablename__ = "cases"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "case_number", name="uq_cases_tenant_number"),
+        Index("ix_cases_tenant_status", "tenant_id", "status"),
+        Index("ix_cases_tenant_created", "tenant_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    case_number: Mapped[str] = mapped_column(String(60), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    classification: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[CaseStatus] = mapped_column(
+        _enum(CaseStatus, "case_status"), default=CaseStatus.OPEN, nullable=False
+    )
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    closed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class CaseEvidenceLink(Base):
+    """Association between one case and one evidence record."""
+
+    __tablename__ = "case_evidence_links"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "case_id", "evidence_id", name="uq_case_evidence_tenant_case_evidence"
+        ),
+        Index("ix_case_evidence_tenant_case", "tenant_id", "case_id"),
+        Index("ix_case_evidence_tenant_evidence", "tenant_id", "evidence_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("cases.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    evidence_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("evidence_records.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    linked_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    linked_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, nullable=False)
+
+
+class CaseEvent(Base):
+    """Case lifecycle event used to reconstruct a case timeline.
+
+    Timeline items merge these case events with the custody events of linked
+    evidence records. Case events never store evidence content.
+    """
+
+    __tablename__ = "case_events"
+    __table_args__ = (
+        Index(
+            "ix_case_events_tenant_case_occurred",
+            "tenant_id",
+            "case_id",
+            "occurred_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("cases.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    event_type: Mapped[CaseEventType] = mapped_column(
+        _enum(CaseEventType, "case_event_type"), nullable=False
+    )
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    evidence_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("evidence_records.id", ondelete="SET NULL"), nullable=True
+    )
+    occurred_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, nullable=False)
+    details: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
 
 class EvidenceCustodyEvent(Base):

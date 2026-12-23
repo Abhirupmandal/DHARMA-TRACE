@@ -2,18 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from pathlib import Path
 
 import pytest
-from alembic.config import Config
-from conftest import MFA_MASTER_KEY, MFA_SECRET_KEY, PASSWORD, csrf_headers, invite_and_accept, register_org
+from conftest import PASSWORD, csrf_headers, invite_and_accept, register_org, run_alembic
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import DatabaseError
 from sqlalchemy.orm import Session
 
-from alembic import command
-from dharma_trace.config import get_settings
 from dharma_trace.db import build_engine
 from dharma_trace.models import (
     CustodyEventType,
@@ -273,27 +269,8 @@ def test_custody_api_list_verify_rbac_and_tenant_isolation(app):
         assert beta.get(f"/api/v1/evidence/{evidence_id}/custody/verify").status_code == 404
 
 
-def _run_alembic(tmp_path, monkeypatch, action: str) -> None:
-    api_dir = Path(__file__).resolve().parents[1]
-    database_url = f"sqlite+pysqlite:///{(tmp_path / 'migration.db').as_posix()}"
-    monkeypatch.setenv("DHARMA_DATABASE_URL", database_url)
-    monkeypatch.setenv("DHARMA_JWT_SECRET", "migration-test-jwt-secret-longer-than-32-chars")
-    monkeypatch.setenv("DHARMA_MASTER_KEY", MFA_MASTER_KEY)
-    monkeypatch.setenv("DHARMA_MFA_KEY", MFA_SECRET_KEY)
-    get_settings.cache_clear()
-    try:
-        config = Config(str(api_dir / "alembic.ini"))
-        config.set_main_option("script_location", str(api_dir / "alembic"))
-        if action == "upgrade":
-            command.upgrade(config, "head")
-        else:
-            command.downgrade(config, "base")
-    finally:
-        get_settings.cache_clear()
-
-
 def test_migration_creates_append_only_custody_triggers(tmp_path, monkeypatch):
-    _run_alembic(tmp_path, monkeypatch, "upgrade")
+    run_alembic(tmp_path, monkeypatch, "upgrade")
     engine = build_engine(f"sqlite+pysqlite:///{(tmp_path / 'migration.db').as_posix()}")
     try:
         with Session(engine) as session:
@@ -344,7 +321,7 @@ def test_migration_creates_append_only_custody_triggers(tmp_path, monkeypatch):
 
 
 def test_migration_downgrade_removes_custody_chain(tmp_path, monkeypatch):
-    _run_alembic(tmp_path, monkeypatch, "upgrade")
+    run_alembic(tmp_path, monkeypatch, "upgrade")
     engine = build_engine(f"sqlite+pysqlite:///{(tmp_path / 'migration.db').as_posix()}")
     try:
         with engine.connect() as connection:
@@ -362,7 +339,7 @@ def test_migration_downgrade_removes_custody_chain(tmp_path, monkeypatch):
             assert "evidence_custody_heads" in tables
     finally:
         engine.dispose()
-    _run_alembic(tmp_path, monkeypatch, "downgrade")
+    run_alembic(tmp_path, monkeypatch, "downgrade")
     engine = build_engine(f"sqlite+pysqlite:///{(tmp_path / 'migration.db').as_posix()}")
     try:
         with engine.connect() as connection:

@@ -23,7 +23,7 @@ cd apps/api
 ./.venv/Scripts/python.exe -m alembic upgrade head
 ```
 
-Result at the last full run: `71` unit tests passed and `2` PostgreSQL integration tests passed against PostgreSQL 16 (the integration tests are skipped when `DHARMA_TEST_POSTGRES_ADMIN_URL` is not set); Alembic upgrade/downgrade/upgrade round-trip passed on SQLite. Frontend typecheck and build were verified in the Phase 1 run.
+Result at the last full run: unit tests passed and `2` PostgreSQL integration tests passed against PostgreSQL 16 (the integration tests are skipped when `DHARMA_TEST_POSTGRES_ADMIN_URL` is not set); Alembic upgrade/downgrade/upgrade round-trip passed on SQLite. Frontend typecheck and build were verified in the Phase 1 run. Check the pytest summary line for the current unit test count.
 
 ## Test coverage
 
@@ -36,7 +36,8 @@ Result at the last full run: `71` unit tests passed and `2` PostgreSQL integrati
 - `test_standards.py`: schema and example validation, confidence and identity-attribution rules.
 - `test_evidence.py`, `test_evidence_integrity.py`, `test_evidence_models_rbac.py`: evidence ingest, SHA-256 verification, original preservation, tamper detection, analysis copy separation, RBAC, tenant isolation, provenance and duplicate handling.
 - `test_custody_chain.py`: custody event hash chaining, tamper and deleted-tail detection, custody read/verify API with RBAC and tenant isolation, and migration append-only triggers plus downgrade.
-- `test_postgres_integration.py`: real PostgreSQL tests. They create a temporary database and a non-superuser, `NOBYPASSRLS` runtime role, run Alembic migrations, check RLS on every tenant-scoped table (read isolation, cross-tenant write rejection, zero rows without context, no transaction-local leak), and check that `UPDATE`, `DELETE` and `TRUNCATE` on `audit_events` are rejected by the database triggers.
+- `test_cases.py`: case create/read/update/status with audit and timeline events, evidence link and unlink, duplicate and missing links, timeline reconstruction order and content, RBAC (`case.read` vs `case.manage`), cross-tenant isolation and migration tables plus downgrade.
+- `test_postgres_integration.py`: real PostgreSQL tests. They create a temporary database and a non-superuser, `NOBYPASSRLS` runtime role, run Alembic migrations, check RLS on every tenant-scoped table (including cases, case evidence links and case events), check read isolation, cross-tenant write rejection, zero rows without context, no transaction-local leak, and check that `UPDATE`, `DELETE` and `TRUNCATE` on `audit_events` and `evidence_custody_events` are rejected by the database triggers.
 
 ## PostgreSQL integration tests
 
@@ -63,7 +64,7 @@ In GitLab CI, the `backend-postgres-integration` job runs these tests against a 
 
 ## Required tests for future phases
 
-- Evidence: SHA-256 re-verification, original preservation, tenant isolation, custody events, timeline reconstruction.
+- Evidence: SHA-256 re-verification, original preservation, tenant isolation, custody events, case timeline reconstruction (covered by `test_cases.py` for the Phase 2 API).
 - Intelligence: indicator provenance, correlation rules, false-positive handling.
 - Financial: normalisation, graph construction, hypothesis labelling, no identity assertion.
 - Campaign: clustering reproducibility, alternative hypotheses, human review.
