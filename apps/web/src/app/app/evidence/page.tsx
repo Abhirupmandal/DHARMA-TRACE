@@ -14,7 +14,7 @@ import {
   errorMessage,
 } from "@/components/ui";
 import { ApiError, apiFetch } from "@/lib/api";
-import { ROLE_LABELS, formatDateTime, shortId } from "@/lib/format";
+import { formatDateTime, shortId } from "@/lib/format";
 import type {
   CustodyEvent,
   CustodyList,
@@ -368,7 +368,6 @@ function CustodyChainPanel({
 
 export default function EvidencePage() {
   const { me } = useSession();
-  const canRead = me?.permissions.includes("evidence.read") ?? false;
   const canIngest = me?.permissions.includes("evidence.ingest") ?? false;
   const canVerify = me?.permissions.includes("evidence.verify") ?? false;
 
@@ -402,7 +401,6 @@ export default function EvidencePage() {
   const [custodyVerifyErrors, setCustodyVerifyErrors] = useState<Record<string, unknown>>({});
 
   const loadEvidence = useCallback(async () => {
-    if (!canRead) return;
     setLoading(true);
     setListError(null);
     try {
@@ -414,7 +412,7 @@ export default function EvidencePage() {
     } finally {
       setLoading(false);
     }
-  }, [canRead]);
+  }, []);
 
   useEffect(() => {
     void loadEvidence();
@@ -432,26 +430,6 @@ export default function EvidencePage() {
   );
 
   if (!me) return null;
-
-  if (!canRead) {
-    return (
-      <div className="space-y-7">
-        <PageHeader
-          eyebrow="Evidence"
-          title="Evidence originals"
-          description="Upload encrypted evidence originals, list their metadata and verify stored SHA-256 integrity."
-        />
-        <div className="card p-8">
-          <p className="eyebrow">Access limited</p>
-          <h2 className="mt-2 font-serif text-2xl font-semibold text-ink">Your role does not include evidence access</h2>
-          <p className="mt-2 max-w-xl text-sm leading-6 text-ink-600">
-            You are signed in as {ROLE_LABELS[me.role]}. Listing evidence requires the{" "}
-            <span className="font-mono text-xs">evidence.read</span> permission. The API enforces the same rule.
-          </p>
-        </div>
-      </div>
-    );
-  }
 
   function handleFileChange(file: File | null) {
     setSelectedFile(file);

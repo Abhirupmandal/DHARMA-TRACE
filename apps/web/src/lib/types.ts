@@ -221,6 +221,64 @@ export interface CustodyVerifyResponse {
   computed_last_hash: string | null;
 }
 
+export type CaseStatus = "open" | "under_review" | "closed";
+
+export interface CaseRecord {
+  id: string;
+  tenant_id: string;
+  case_number: string;
+  title: string;
+  description: string | null;
+  classification: string | null;
+  status: CaseStatus;
+  created_by_user_id: string | null;
+  closed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  evidence_count: number;
+}
+
+export interface CaseList {
+  items: CaseRecord[];
+  has_more: boolean;
+}
+
+export interface CaseEvidenceLink {
+  id: string;
+  case_id: string;
+  evidence_id: string;
+  linked_by_user_id: string | null;
+  linked_at: string;
+  note: string | null;
+  evidence: EvidenceRecord;
+}
+
+export interface CaseEvidenceList {
+  items: CaseEvidenceLink[];
+}
+
+export interface CaseTimelineItem {
+  occurred_at: string;
+  source: "case" | "custody";
+  event_type: string;
+  evidence_id: string | null;
+  evidence_title: string | null;
+  actor_user_id: string | null;
+  sequence: number | null;
+  details: Record<string, unknown>;
+  prev_hash: string | null;
+  event_hash: string | null;
+}
+
+export interface CaseTimeline {
+  case_id: string;
+  generated_at: string;
+  evidence_count: number;
+  case_event_count: number;
+  custody_event_count: number;
+  items: CaseTimelineItem[];
+}
+
 export interface ApiErrorEnvelope {
   error: {
     code: string;

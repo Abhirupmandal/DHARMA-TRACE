@@ -9,7 +9,7 @@ import { useSession } from "@/components/SessionProvider";
 import { ErrorState, LoadingBlock } from "@/components/ui";
 import { ROLE_LABELS } from "@/lib/format";
 
-type IconName = "overview" | "evidence" | "members" | "audit" | "security";
+type IconName = "overview" | "evidence" | "cases" | "members" | "audit" | "security";
 
 function NavIcon({ name }: { name: IconName }) {
   const paths: Record<IconName, ReactNode> = {
@@ -25,6 +25,12 @@ function NavIcon({ name }: { name: IconName }) {
       <>
         <path d="M11.5 3 4.5 6.5v9L11.5 19l7-3.5v-9z" />
         <path d="m4.5 6.5 7 3.5 7-3.5M11.5 10v9" />
+      </>
+    ),
+    cases: (
+      <>
+        <path d="M3.5 7.5h16v11h-16z" />
+        <path d="M8.5 7.5V5.8a1.3 1.3 0 0 1 1.3-1.3h3.4a1.3 1.3 0 0 1 1.3 1.3v1.7M3.5 12.5h16" />
       </>
     ),
     members: (
@@ -57,6 +63,7 @@ function NavIcon({ name }: { name: IconName }) {
 const WORKSPACE_NAV: { href: string; label: string; icon: IconName; permission?: string; hint: string }[] = [
   { href: "/app", label: "Overview", icon: "overview", hint: "Workspace posture" },
   { href: "/app/evidence", label: "Evidence", icon: "evidence", permission: "evidence.read", hint: "Upload and verify originals" },
+  { href: "/app/cases", label: "Cases", icon: "cases", permission: "case.read", hint: "Link evidence and timelines" },
   { href: "/app/members", label: "Members", icon: "members", permission: "member.read", hint: "People and access" },
   { href: "/app/audit", label: "Audit trail", icon: "audit", permission: "audit.read", hint: "Accountability log" },
   { href: "/app/security", label: "Security", icon: "security", hint: "MFA, sessions, keys" },

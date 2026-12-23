@@ -130,6 +130,9 @@ export default function OverviewPage() {
                     Open evidence
                   </Link>
                 ) : null}
+                <Link href="/app/cases" className="btn btn-secondary btn-sm">
+                  Open cases
+                </Link>
                 {me.permissions.includes("audit.read") ? (
                   <Link href="/app/audit" className="btn btn-secondary btn-sm">
                     Open audit trail
@@ -156,6 +159,7 @@ export default function OverviewPage() {
                   "Invitations and membership controls with owner protection",
                   "Per-tenant audit hash chain that can be verified on demand",
                   "Encrypted evidence originals with server-side SHA-256 and on-demand verification",
+                  "Cases that group evidence links and reconstruct a timeline from case and custody events",
                 ].map((item) => (
                   <li key={item} className="flex gap-2.5">
                     <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-teal-600" aria-hidden="true" />
@@ -167,7 +171,7 @@ export default function OverviewPage() {
               <div className="mt-5 rounded-md border border-amber-100 bg-amber-50 px-4 py-3.5 text-sm leading-6 text-amber-700">
                 <p className="font-semibold">Not in this build</p>
                 <p className="mt-1">
-                  Case management, infrastructure enrichment, authorised transaction analysis, campaign graphs, AI models and intelligence exchange are planned for later phases. No case files are stored yet.
+                  Infrastructure enrichment, authorised transaction analysis, campaign graphs, AI models and intelligence exchange are planned for later phases. Cases group evidence metadata and never copy evidence originals.
                 </p>
               </div>
             </section>
