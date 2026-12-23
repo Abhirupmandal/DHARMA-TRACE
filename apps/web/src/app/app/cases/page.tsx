@@ -14,7 +14,7 @@ import {
   errorMessage,
 } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
-import { formatDateTime, shortId } from "@/lib/format";
+import { eventLabel, formatDateTime, formatDetails, shortId } from "@/lib/format";
 import type {
   CaseEvidenceLink,
   CaseEvidenceList,
@@ -35,34 +35,10 @@ const CASE_STATUS_LABELS: Record<CaseStatus, string> = {
 
 const CASE_STATUS_OPTIONS: CaseStatus[] = ["open", "under_review", "closed"];
 
-const TIMELINE_EVENT_LABELS: Record<string, string> = {
-  case_created: "Case created",
-  case_updated: "Case updated",
-  status_changed: "Status changed",
-  evidence_linked: "Evidence linked",
-  evidence_unlinked: "Evidence unlinked",
-  ingested: "Ingested",
-  accessed: "Accessed",
-  verified: "Verified",
-  exported: "Exported",
-  transferred: "Transferred",
-};
-
 function statusTone(status: CaseStatus): "green" | "amber" | "neutral" {
   if (status === "open") return "green";
   if (status === "under_review") return "amber";
   return "neutral";
-}
-
-function formatDetails(details: Record<string, unknown>): string {
-  const entries = Object.entries(details);
-  if (entries.length === 0) return "—";
-  return entries
-    .map(([key, value]) => {
-      const rendered = typeof value === "string" ? value : JSON.stringify(value);
-      return `${key}: ${rendered}`;
-    })
-    .join(" · ");
 }
 
 function TimelineItem({ item }: { item: CaseTimelineItem }) {
@@ -83,7 +59,7 @@ function TimelineItem({ item }: { item: CaseTimelineItem }) {
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone={isCustody ? "teal" : "neutral"}>{isCustody ? "Custody" : "Case"}</Badge>
           <Badge tone={item.event_type === "status_changed" ? "amber" : "neutral"}>
-            {TIMELINE_EVENT_LABELS[item.event_type] ?? item.event_type}
+            {eventLabel(item.event_type)}
           </Badge>
           {isCustody && item.sequence !== null ? <Badge tone="neutral">#{item.sequence}</Badge> : null}
           <span className="text-xs text-ink-600">{formatDateTime(item.occurred_at)}</span>
@@ -406,8 +382,8 @@ export default function CasesPage() {
               Create a case
             </h2>
             <p className="mt-2 text-sm leading-6 text-ink-600">
-              New cases start as open. Case numbers are unique in this workspace. Creating and changing a case writes
-              a case event and an audit event.
+              New cases start as open. Case numbers are unique in this workspace. Changes are written to the case
+              timeline and audit trail.
             </p>
           </div>
 
@@ -476,12 +452,10 @@ export default function CasesPage() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <button type="submit" className="btn btn-primary" disabled={creating}>
-                {creating ? <Spinner /> : null}
-                {creating ? "Creating…" : "Create case"}
-              </button>
-            </div>
+            <button type="submit" className="btn btn-primary" disabled={creating}>
+              {creating ? <Spinner /> : null}
+              {creating ? "Creating…" : "Create case"}
+            </button>
           </form>
 
           <div className="mt-4 space-y-3">
@@ -618,20 +592,9 @@ export default function CasesPage() {
                     </p>
                   ) : null}
 
-                  <dl className="mt-4 grid gap-3 border-t border-paper-200 pt-4 text-xs sm:grid-cols-3">
-                    <div>
-                      <dt className="font-semibold uppercase tracking-wide text-ink-500">Case ID</dt>
-                      <dd className="mt-1 break-all font-mono text-ink-700">{selectedCase.id}</dd>
-                    </div>
-                    <div>
-                      <dt className="font-semibold uppercase tracking-wide text-ink-500">Last updated</dt>
-                      <dd className="mt-1 text-ink-700">{formatDateTime(selectedCase.updated_at)}</dd>
-                    </div>
-                    <div>
-                      <dt className="font-semibold uppercase tracking-wide text-ink-500">Linked evidence</dt>
-                      <dd className="mt-1 text-ink-700">{selectedCase.evidence_count}</dd>
-                    </div>
-                  </dl>
+                  <p className="mt-4 break-all border-t border-paper-200 pt-4 font-mono text-[11px] text-ink-500">
+                    Case ID {selectedCase.id}
+                  </p>
 
                   {manageError ? (
                     <div className="mt-4">
@@ -646,24 +609,11 @@ export default function CasesPage() {
                 </section>
 
                 <section className="card p-6" aria-labelledby="case-evidence-heading">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <p className="eyebrow">Evidence links</p>
-                      <h2 id="case-evidence-heading" className="mt-1 font-serif text-xl font-semibold text-ink">
-                        Linked evidence
-                      </h2>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      disabled={linkedLoading}
-                      onClick={() => {
-                        if (selectedCaseId) void loadLinked(selectedCaseId);
-                      }}
-                    >
-                      {linkedLoading ? <Spinner /> : null}
-                      Reload
-                    </button>
+                  <div>
+                    <p className="eyebrow">Evidence links</p>
+                    <h2 id="case-evidence-heading" className="mt-1 font-serif text-xl font-semibold text-ink">
+                      Linked evidence
+                    </h2>
                   </div>
 
                   {linkedError ? (
@@ -795,27 +745,14 @@ export default function CasesPage() {
                 </section>
 
                 <section className="card p-6" aria-labelledby="case-timeline-heading">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <p className="eyebrow">Reconstructed timeline</p>
-                      <h2 id="case-timeline-heading" className="mt-1 font-serif text-xl font-semibold text-ink">
-                        Case timeline
-                      </h2>
-                      <p className="mt-1 text-xs leading-5 text-ink-500">
-                        Built on request from case events and custody events of linked evidence. Oldest first.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      disabled={timelineLoading}
-                      onClick={() => {
-                        if (selectedCaseId) void loadTimeline(selectedCaseId);
-                      }}
-                    >
-                      {timelineLoading ? <Spinner /> : null}
-                      Reload
-                    </button>
+                  <div>
+                    <p className="eyebrow">Reconstructed timeline</p>
+                    <h2 id="case-timeline-heading" className="mt-1 font-serif text-xl font-semibold text-ink">
+                      Case timeline
+                    </h2>
+                    <p className="mt-1 text-xs leading-5 text-ink-500">
+                      Built on request from case events and custody events of linked evidence. Oldest first.
+                    </p>
                   </div>
 
                   {timeline ? (
@@ -860,7 +797,7 @@ export default function CasesPage() {
                     >
                       {timeline.items.map((item, index) => (
                         <TimelineItem
-                          key={`${item.occurred_at}-${item.source}-${item.event_type}-${item.evidence_id ?? "case"}-${item.sequence ?? index}-${index}`}
+                          key={`${item.source}-${item.event_type}-${item.sequence ?? item.occurred_at}-${index}`}
                           item={item}
                         />
                       ))}

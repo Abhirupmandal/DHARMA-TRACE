@@ -37,6 +37,31 @@ export function shortId(value: string | null | undefined, length = 8): string {
   return value.length > length ? `${value.slice(0, length)}…` : value;
 }
 
+const EVENT_LABELS: Record<string, string> = {
+  case_created: "Case created",
+  case_updated: "Case updated",
+  status_changed: "Status changed",
+  evidence_linked: "Evidence linked",
+  evidence_unlinked: "Evidence unlinked",
+  ingested: "Ingested",
+  accessed: "Accessed",
+  verified: "Verified",
+  exported: "Exported",
+  transferred: "Transferred",
+};
+
+export function eventLabel(eventType: string): string {
+  return EVENT_LABELS[eventType] ?? eventType;
+}
+
+export function formatDetails(details: Record<string, unknown>): string {
+  const entries = Object.entries(details);
+  if (entries.length === 0) return "—";
+  return entries
+    .map(([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`)
+    .join(" · ");
+}
+
 export function humanAction(action: string): string {
   return action
     .split(".")

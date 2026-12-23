@@ -14,7 +14,7 @@ import {
   errorMessage,
 } from "@/components/ui";
 import { ApiError, apiFetch } from "@/lib/api";
-import { formatDateTime, shortId } from "@/lib/format";
+import { eventLabel, formatDateTime, formatDetails, shortId } from "@/lib/format";
 import type {
   CustodyEvent,
   CustodyList,
@@ -49,29 +49,6 @@ function failureDetail(error: unknown): string {
 function failureReasonLabel(reason: string | null): string {
   if (!reason) return "The original failed its integrity check.";
   return FAILURE_REASONS[reason] ?? `The original failed its integrity check (${reason}).`;
-}
-
-const CUSTODY_EVENT_LABELS: Record<string, string> = {
-  ingested: "Ingested",
-  accessed: "Accessed",
-  verified: "Verified",
-  exported: "Exported",
-  transferred: "Transferred",
-};
-
-function custodyEventLabel(eventType: string): string {
-  return CUSTODY_EVENT_LABELS[eventType] ?? eventType;
-}
-
-function formatDetails(details: Record<string, unknown>): string {
-  const entries = Object.entries(details);
-  if (entries.length === 0) return "—";
-  return entries
-    .map(([key, value]) => {
-      const rendered = typeof value === "string" ? value : JSON.stringify(value);
-      return `${key}: ${rendered}`;
-    })
-    .join(" · ");
 }
 
 function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T> {
@@ -309,7 +286,7 @@ function CustodyChainPanel({
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge tone="neutral">#{event.sequence}</Badge>
                         <Badge tone={event.event_type === "verified" ? "green" : "teal"}>
-                          {custodyEventLabel(event.event_type)}
+                          {eventLabel(event.event_type)}
                         </Badge>
                         {isBrokenEvent ? <Badge tone="red">Chain breaks here</Badge> : null}
                         {isAfterBreak ? <Badge tone="amber">Not verified</Badge> : null}
