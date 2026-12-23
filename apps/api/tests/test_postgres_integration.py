@@ -521,7 +521,7 @@ def test_postgres_append_only_triggers(postgres_env):
                     session.scalars(
                         text(
                             "SELECT tgname FROM pg_trigger "
-                            "WHERE tgrelid = :table::regclass AND NOT tgisinternal"
+                            "WHERE tgrelid = CAST(:table AS regclass) AND NOT tgisinternal"
                         ),
                         {"table": table},
                     ).all()
