@@ -32,6 +32,7 @@ def main() -> int:
         return 1
 
     db_password = _password()
+    app_password = _password()
     jwt_secret = secrets.token_urlsafe(48)
     master_key = base64.b64encode(os.urandom(32)).decode("ascii")
     mfa_key = base64.b64encode(os.urandom(32)).decode("ascii")
@@ -51,6 +52,7 @@ DHARMA_REDIS_URL=redis://localhost:6379/0
 
 POSTGRES_USER=dharma
 POSTGRES_PASSWORD={db_password}
+POSTGRES_APP_PASSWORD={app_password}
 POSTGRES_DB=dharma_trace
 POSTGRES_PORT=5432
 REDIS_PORT=6379

@@ -1,8 +1,8 @@
-# DHARMA TRACE API — Phase 1 Contract
+# DHARMA TRACE API — Phase 1 and Phase 2 Evidence Contract
 
 Base URL (local): `http://localhost:8000`. Machine-readable OpenAPI: `GET /api/v1/openapi.json`; interactive docs: `GET /api/docs`.
 
-All endpoints below are Phase 1 only. Evidence, intelligence, financial, campaign, AI and exchange endpoints do not exist yet.
+Phase 1 identity, security and tenant-isolation endpoints are listed first. Phase 2 adds the evidence endpoints described in the Evidence section and the case management and timeline endpoints described in the Cases section. Intelligence, financial, campaign, AI and exchange endpoints do not exist yet.
 
 ## Conventions
 
@@ -70,6 +70,20 @@ Rate limits use a fixed window keyed by client IP (and by tenant + email hash fo
 | PATCH | `/api/v1/members/{user_id}` | `member.update` | Change non-owner member role and/or status |
 | GET | `/api/v1/audit-events` | `audit.read` | Page and filter the workspace audit chain |
 | GET | `/api/v1/audit-events/verify` | `audit.verify` | Recompute the full workspace chain |
+| POST | `/api/v1/evidence` | `evidence.ingest` | Ingest one evidence file (multipart upload) |
+| GET | `/api/v1/evidence` | `evidence.read` | List evidence metadata for the tenant |
+| GET | `/api/v1/evidence/{evidence_id}` | `evidence.read` | Read one evidence metadata record |
+| POST | `/api/v1/evidence/{evidence_id}/verify` | `evidence.verify` | Decrypt and re-check the stored SHA-256 digest |
+| GET | `/api/v1/evidence/{evidence_id}/custody` | `evidence.read` | List the hash-chained custody events for one evidence record |
+| GET | `/api/v1/evidence/{evidence_id}/custody/verify` | `evidence.verify` | Recompute and verify one evidence record's custody chain |
+| POST | `/api/v1/cases` | `case.manage` | Create a case in the tenant workspace |
+| GET | `/api/v1/cases` | `case.read` | List cases with evidence counts |
+| GET | `/api/v1/cases/{case_id}` | `case.read` | Read one case |
+| PATCH | `/api/v1/cases/{case_id}` | `case.manage` | Update case fields or status |
+| POST | `/api/v1/cases/{case_id}/evidence` | `case.manage` | Link an evidence record to a case |
+| DELETE | `/api/v1/cases/{case_id}/evidence/{evidence_id}` | `case.manage` | Unlink an evidence record from a case |
+| GET | `/api/v1/cases/{case_id}/evidence` | `case.read` | List linked evidence metadata |
+| GET | `/api/v1/cases/{case_id}/timeline` | `case.read` | Reconstruct the case timeline from case and custody events |
 
 ## Selected request and response examples
 
@@ -190,12 +204,17 @@ A read-only action; verification is a `GET` with a rate limit. There are no upda
 | `member.update` | yes | yes | – | – | – |
 | `audit.read` | yes | yes | – | – | yes |
 | `audit.verify` | yes | yes | – | – | yes |
+| `evidence.read` | yes | yes | yes | yes | yes |
+| `evidence.ingest` | yes | yes | yes | – | – |
+| `evidence.verify` | yes | yes | – | yes | yes |
+| `case.read` | yes | yes | yes | yes | yes |
+| `case.manage` | yes | yes | yes | – | – |
 
 `tenant.update` is defined in code for future organisation settings but no endpoint exposes it in Phase 1.
 
 ## Audit action names (Phase 1)
 
-`tenant.provisioned`, `tenant.key_rotated`, `auth.registration_completed`, `auth.login_succeeded`, `auth.login_failed`, `auth.mfa_challenge_issued`, `auth.mfa_failed`, `auth.mfa_enrollment_started`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.refresh_reuse_detected`, `auth.refresh_failed`, `auth.token_refreshed`, `auth.logout`, `auth.session_revoked`, `authz.denied`, `member.invited`, `member.joined`, `member.updated`.
+`tenant.provisioned`, `tenant.key_rotated`, `auth.registration_completed`, `auth.login_succeeded`, `auth.login_failed`, `auth.mfa_challenge_issued`, `auth.mfa_failed`, `auth.mfa_enrollment_started`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.refresh_reuse_detected`, `auth.refresh_failed`, `auth.token_refreshed`, `auth.logout`, `auth.session_revoked`, `authz.denied`, `member.invited`, `member.joined`, `member.updated`, `evidence.ingested`, `evidence.verified`, `evidence.analysis_copy_created`, `case.created`, `case.updated`, `case.status_changed`, `case.evidence_linked`, `case.evidence_unlinked`.
 
 Audit `details` never include passwords, raw tokens, MFA secrets or recovery codes.
 
@@ -222,6 +241,201 @@ Audit `details` never include passwords, raw tokens, MFA secrets or recovery cod
 | 429 | `rate_limit.exceeded` | Limit exceeded; see `Retry-After` |
 | 503 | `rate_limiter.unavailable` | Redis unavailable; request rejected to fail closed |
 
+## Evidence (Phase 2 / DT-031)
+
+Evidence originals are uploaded as `multipart/form-data`. The server computes SHA-256 over the received bytes; a client-supplied digest is never accepted or trusted. The plaintext is encrypted with the tenant's active DEK and written to the tenant-isolated object store. Only metadata is stored in PostgreSQL; file bytes are never returned by ordinary metadata endpoints.
+
+### Ingest evidence
+
+`POST /api/v1/evidence` (cookie session + CSRF, or bearer) → `201 EvidenceIngestResponse`
+
+Form fields:
+
+- `file` (required): the evidence original.
+- `title` (required, 1–200 chars).
+- `content_type` (required, 1–120 chars): declared content type. It is stored as metadata and is not trusted for content decisions.
+- `handling_classification` (optional, ≤64 chars).
+- `case_reference` (optional, ≤120 chars): case identifier supplied by the caller.
+- `metadata` (optional): JSON object encoded as a string.
+
+Limits: file size is capped by `DHARMA_EVIDENCE_MAX_BYTES` (default 10 MiB). Empty files return `400 evidence.empty`; oversized files return `413 evidence.too_large`. Duplicate content (same SHA-256 digest) within one tenant returns `409 evidence.duplicate`. The response contains the evidence metadata and `custody_event_id`. The ingest writes an `INGESTED` custody event and an `evidence.ingested` audit event in the same transaction.
+
+### List and read evidence metadata
+
+`GET /api/v1/evidence?limit=50` → `200 { "items": [EvidenceRecordOut...], "has_more": false }`
+
+`GET /api/v1/evidence/{evidence_id}` → `200 EvidenceRecordOut`
+
+Both return metadata only: id, tenant id, title, content type, size, SHA-256 digest, opaque storage URI, key version, `original_preserved`, status, handling classification, case reference, metadata and timestamps. Responses never include file content or cancellable download links. Cross-tenant identifiers return `404 evidence.not_found`.
+
+### Verify evidence
+
+`POST /api/v1/evidence/{evidence_id}/verify` → `200 EvidenceVerifyResponse`
+
+The API re-reads the stored encrypted object, decrypts it with the key version recorded at ingest, recomputes SHA-256 and compares it with the stored digest. Verification always records a `VERIFIED` custody event and an `evidence.verified` audit event (outcome `success` or `failure`). Failure reasons are coarse codes: `object_missing`, `object_tampered`, `decrypt_failed`, `digest_mismatch`, `original_not_preserved`; they never include file content. The storage layer also keeps a SHA-256 manifest for every stored object and rejects tampered or incomplete objects on read.
+
+```json
+{
+  "evidence_id": "…",
+  "digest_matches": true,
+  "stored_digest": "…",
+  "computed_digest": "…",
+  "original_preserved": true,
+  "failure_reason": null,
+  "custody_event_id": "…",
+  "verified_at": "2026-12-22T00:00:00+00:00"
+}
+```
+
+### Original preservation
+
+- Originals are written with exclusive create; an existing evidence object can never be overwritten through the store or the API.
+- Analysis copies use a separate `tenant-analysis://` namespace and purpose (`evidence-analysis`) and never modify the original.
+- A failed ingest deletes the stored ciphertext before returning the error, so no misleading evidence record or orphan object remains.
+- Duplicate uploads respect the `(tenant_id, sha256_digest)` unique constraint.
+
+### Chain of custody (DT-032)
+
+`GET /api/v1/evidence/{evidence_id}/custody` → `200 { "items": [CustodyEventOut...] }`
+
+Returns the custody events for one evidence record in ascending `sequence` order. Each event has `id`, `tenant_id`, `evidence_id`, `sequence`, `event_type`, `actor_user_id`, `occurred_at`, `details`, `prev_hash` and `event_hash`. Events never include file content. Sequence starts at 1 for each evidence record; `prev_hash` is `"0" * 64` for the first event and the previous `event_hash` after that.
+
+The event hash is SHA-256 over `prev_hash + "\n" + canonical_json(payload)` where `payload` contains `tenant_id`, `evidence_id`, `sequence`, `occurred_at` (UTC ISO 8601), `event_type`, `actor_user_id`, `details` and `prev_hash`. Keys are sorted and JSON uses compact separators. The hash is unkeyed, like the audit chain.
+
+`GET /api/v1/evidence/{evidence_id}/custody/verify` → `200 CustodyVerifyResponse`
+
+```json
+{
+  "valid": true,
+  "checked_events": 2,
+  "first_invalid_sequence": null,
+  "head_sequence": 2,
+  "computed_last_hash": "…"
+}
+```
+
+Verification recomputes every custody event hash and compares the result with the stored head for that evidence record. It detects edited events, broken links and a deleted trailing event or head mismatch. A read-only `GET` with a rate limit. There are no update or delete routes for custody events.
+
+Every custody event is appended under a row lock on the evidence record and its custody head. In PostgreSQL, database triggers reject `UPDATE`, `DELETE` and `TRUNCATE` on `evidence_custody_events`. Verification is `GET`-only and has no side effects; it records no new custody event. Cross-tenant identifiers return `404 evidence.not_found`.
+
+### Evidence permissions and error codes
+
+| Permission | Owner | Admin | Analyst | Reviewer | Auditor |
+| --- | --- | --- | --- | --- | --- |
+| `evidence.read` | yes | yes | yes | yes | yes |
+| `evidence.ingest` | yes | yes | yes | – | – |
+| `evidence.verify` | yes | yes | – | yes | yes |
+
+`evidence.read` allows listing custody events. `evidence.verify` allows custody-chain verification in addition to file verification.
+
+| HTTP | Code | Meaning |
+| --- | --- | --- |
+| 400 | `evidence.empty` | Uploaded file is empty |
+| 400 | `evidence.invalid_metadata` | `metadata` form field is not a JSON object |
+| 404 | `evidence.not_found` | Evidence record missing or outside tenant scope |
+| 409 | `evidence.duplicate` | Same SHA-256 digest already exists for this tenant |
+| 413 | `evidence.too_large` | File exceeds `DHARMA_EVIDENCE_MAX_BYTES` |
+| 500 | `evidence.storage_failed` | Object store refused or failed the write |
+| 500 | `evidence.integrity_check_failed` | Read-back verification after ingest failed; no record was kept |
+| 500 | `tenant.key_unavailable` | The tenant DEK could not be unwrapped |
+
+## Cases and timeline reconstruction (Phase 2 / DT-033)
+
+Cases group evidence records inside one tenant workspace. Cases never copy, change or decrypt evidence originals. `evidence_records.case_reference` remains free-text ingest metadata; the authoritative link is the tenant-scoped `case_evidence_links` row.
+
+### Create, list and update cases
+
+`POST /api/v1/cases` → `201 CaseOut`
+
+```json
+{
+  "case_number": "CASE-2026-001",
+  "title": "Synthetic phishing enquiry",
+  "description": "Optional free-text summary",
+  "classification": "confidential"
+}
+```
+
+- `case_number` (required, 2–60 chars): pattern `^[A-Za-z0-9][A-Za-z0-9._-]{1,58}$`, unique per tenant. A duplicate returns `409 case.number_taken`.
+- `title` (required, 1–200 chars), `description` (optional, ≤4000 chars), `classification` (optional, ≤64 chars).
+- New cases start in status `open`.
+
+`GET /api/v1/cases?limit=50&status=open` → `200 CaseListResponse`
+
+Returns `{ "items": [CaseOut...], "has_more": false }`, newest first. `status` is optional and accepts `open`, `under_review` or `closed`. `CaseOut` includes `evidence_count`.
+
+`GET /api/v1/cases/{case_id}` → `200 CaseOut`
+
+`PATCH /api/v1/cases/{case_id}` → `200 CaseOut`
+
+Accepts any of `title`, `description`, `classification` and `status` (`open`, `under_review`, `closed`). At least one field is required. Setting `description` or `classification` to `null` clears it. Closing a case sets `closed_at`; reopening clears it. Status changes append a `status_changed` timeline event and `case.status_changed` audit event. Changes to other fields append a `case_updated` timeline event and `case.updated` audit event. A status-only change emits no `case_updated` event.
+
+### Link and list case evidence
+
+`POST /api/v1/cases/{case_id}/evidence` → `201 CaseEvidenceLinkOut`
+
+```json
+{ "evidence_id": "…", "note": "Optional context, ≤500 chars" }
+```
+
+The evidence record must belong to the same tenant; otherwise the API returns `404 evidence.not_found`. Linking the same evidence twice returns `409 case.evidence_already_linked`. The response contains `id`, `case_id`, `evidence_id`, `linked_by_user_id`, `linked_at`, `note` and the evidence metadata (`EvidenceRecordOut`, no file bytes).
+
+`DELETE /api/v1/cases/{case_id}/evidence/{evidence_id}` → `204`
+
+Removes the link and appends an `evidence_unlinked` timeline event and `case.evidence_unlinked` audit event. The evidence record and its custody chain are unchanged. Unlinking an absent link returns `404 case.evidence_link_not_found`.
+
+`GET /api/v1/cases/{case_id}/evidence` → `200 { "items": [CaseEvidenceLinkOut...] }`
+
+Returns linked evidence metadata in link order. Cross-tenant case or evidence identifiers return `404`.
+
+### Timeline reconstruction
+
+`GET /api/v1/cases/{case_id}/timeline` → `200 CaseTimelineResponse`
+
+```json
+{
+  "case_id": "…",
+  "generated_at": "2026-12-23T00:00:00+00:00",
+  "evidence_count": 2,
+  "case_event_count": 5,
+  "custody_event_count": 4,
+  "items": [
+    {
+      "occurred_at": "2026-12-23T00:00:00+00:00",
+      "source": "custody",
+      "event_type": "ingested",
+      "evidence_id": "…",
+      "evidence_title": "Synthetic evidence",
+      "actor_user_id": "…",
+      "sequence": 1,
+      "details": { "sha256": "…" },
+      "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "event_hash": "…"
+    }
+  ]
+}
+```
+
+The timeline is read-only and derived on each request. It merges:
+
+- case events: `case_created`, `case_updated`, `status_changed`, `evidence_linked`, `evidence_unlinked`;
+- custody events of the currently linked evidence records: `ingested`, `verified`, `accessed`, `exported`, `transferred`.
+
+Items are sorted by `occurred_at` (UTC) ascending. Ties order case events before custody events, and custody events by `sequence`. Case events carry `source: "case"` and no hashes; custody events carry `source: "custody"`, their `sequence`, `prev_hash` and `event_hash` so a reader can inspect the chain. The timeline never includes evidence content. Unlinking an evidence record removes its custody events from future timelines; the unlink case event remains. Use `GET /api/v1/evidence/{evidence_id}/custody/verify` to verify a linked chain.
+
+Case timeline events are stored in `case_events`. They are written by the API, not protected by PostgreSQL append-only triggers, and the timeline is not a separate hash chain. The tenant audit log records case mutations. Cross-tenant case identifiers return `404 case.not_found`.
+
+### Case permissions and error codes
+
+`case.read` allows listing, reading, viewing linked evidence and the timeline. `case.manage` allows creating, updating, linking and unlinking. Owners, admins and analysts have `case.manage`; reviewers and auditors are read-only.
+
+| HTTP | Code | Meaning |
+| --- | --- | --- |
+| 404 | `case.not_found` | Case missing or outside tenant scope |
+| 404 | `case.evidence_link_not_found` | Evidence is not linked to this case |
+| 409 | `case.number_taken` | Case number already used in this tenant |
+| 409 | `case.evidence_already_linked` | Evidence record is already linked to this case |
+
 ## Future API surface (not implemented)
 
-Phase 2+ will add `/evidence`, `/cases`, `/indicators`, `/transactions`, `/campaigns`, `/models` and `/exchange` resources under separate versioning decisions. TAXII 2.1 collections and STIX 2.1 object endpoints belong to Phase 7. Do not design clients against non-existent paths.
+Intelligence (`/indicators`), financial (`/transactions`), campaign (`/campaigns`), AI (`/models`) and exchange (`/exchange`) resources remain future work. TAXII 2.1 collections and STIX 2.1 object endpoints belong to Phase 7. Do not design clients against non-existent paths.

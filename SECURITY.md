@@ -79,7 +79,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#authorization-matrix-phase-1). Key points:
 | Area | Limitation | Planned treatment |
 | --- | --- | --- |
 | OIDC / enterprise SSO | Not implemented. Local email/password + TOTP only. | OIDC provider integration with JWKS validation, MFA claim policy and tenant mapping before pilot |
-| KMS / HSM | Environment master key. No HSM, KMS, KEK rotation or key ceremony. | KMS/HSM backend behind `EnvelopeKeyManager`; KEK rotation plan |
+| KMS / HSM | Environment master key by default; KMS/HSM backend available behind `KeyCustodyProvider` (`DHARMA_KEY_CUSTODY_BACKEND=kms`). | KMS client implementation and KEK rotation ceremony |
 | Data encryption at rest | PostgreSQL volume encryption is not configured by this repo. DEKs are provisioned but no evidence is encrypted yet. | Managed disk encryption in deployment; Phase 2 evidence envelope encryption with tenant DEKs |
 | RLS enforcement | Local compose uses the PostgreSQL owner/superuser role, which bypasses RLS. Application scoping is still active. | Production runtime role without superuser/BYPASSRLS; separate migrator role; verify with RLS tests against PostgreSQL |
 | Audit anchoring | Chain head is stored in the same database; no WORM export or external signed checkpoint. | Periodic signed checkpoints in independent storage; WORM/object lock |
@@ -91,7 +91,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#authorization-matrix-phase-1). Key points:
 | TLS | Local compose serves HTTP on localhost. | TLS at a reverse proxy/load balancer in production; HSTS and secure cookies |
 | Logging / monitoring | Structured logs and OpenTelemetry/Prometheus/Grafana are not wired in Phase 1. | Instrument API, audit pipeline and auth anomalies; alert on reuse detection and failed-chain checks |
 | Backup restore | Runbooks only; no tested restore drill. | Automated backups and scheduled restore tests |
-| PostgreSQL validation | RLS SQL, triggers and migrations were executed on SQLite only in this environment. PostgreSQL execution is unverified here. | Run integration tests against PostgreSQL in CI and staging before any pilot |
+| PostgreSQL validation | Opt-in integration tests run migrations, RLS tenant isolation and append-only audit triggers on PostgreSQL 16 with a temporary database and a non-superuser `NOBYPASSRLS` role. The CI job is defined but has not yet run on GitLab. Local Compose still uses the superuser for the API. | Run the CI job and validate staging with separate migrator and runtime roles before any pilot |
 | Fraud / AI features | Not present. No claim of accuracy, calibration or fitness. | Phase 6 research with documented evaluation and human review |
 
 ## Secure deployment checklist (before any pilot)
@@ -111,4 +111,4 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#authorization-matrix-phase-1). Key points:
 
 Automated tests cover password policy, registration validation, cookie flags, CSRF rejection, Origin rejection, lockout, refresh rotation and reuse detection, session revocation, MFA replay and recovery, RBAC denials, cross-tenant member/audit isolation, audit tamper detection, key wrapping and rotation, settings fail-closed validation, security headers, request limits through code paths, rate limiting and standards schema constraints. See [docs/TESTING.md](docs/TESTING.md).
 
-Not performed in this environment: PostgreSQL RLS/trigger execution, Redis limiter execution, Docker build/run, TLS inspection, browser automation, penetration testing, load testing or dependency-audit runs.
+PostgreSQL RLS tenant isolation and append-only audit triggers are covered by `tests/test_postgres_integration.py`, which passed against PostgreSQL 16. Not performed in this environment: Redis limiter execution, Docker build/run, TLS inspection, browser automation, penetration testing, load testing or dependency-audit runs.

@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     database_url: str = "sqlite+pysqlite:///./dharma-trace-dev.db"
     redis_url: str | None = None
 
+    key_custody_backend: Literal["environment", "kms"] = "environment"
+    kms_key_id: str | None = None
+    kms_region: str | None = None
+
     jwt_secret: SecretStr = SecretStr("")
     master_key: SecretStr = SecretStr("")
     mfa_key: SecretStr = SecretStr("")
@@ -57,6 +61,8 @@ class Settings(BaseSettings):
     secure_cookies: bool = False
     rate_limit_enabled: bool = True
     max_request_bytes: int = Field(default=1_048_576, ge=1024, le=10_485_760)
+    evidence_max_bytes: int = Field(default=10_485_760, ge=1, le=104_857_600)
+    evidence_storage_root: str = "./.evidence-store"
     log_level: str = "INFO"
 
     @field_validator("jwt_secret")

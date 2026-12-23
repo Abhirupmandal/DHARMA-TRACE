@@ -7,7 +7,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-dharma}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run python scripts/generate_dev_env.py first}
       POSTGRES_DB: ${POSTGRES_DB:-dharma_trace}
-      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-dharma_app_secure_password_123!}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD}
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -39,9 +39,8 @@ services:
     env_file:
       - .env
     environment:
-      DHARMA_DATABASE_URL: postgresql+psycopg://dharma_app:${POSTGRES_APP_PASSWORD:-dharma_app_secure_password_123!}@postgres:5432/${POSTGRES_DB:-dharma_trace}
+      DHARMA_DATABASE_URL: postgresql+psycopg://dharma_app:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-dharma_trace}
       DHARMA_REDIS_URL: redis://redis:6379/0
-      DHARMA_SECURE_COOKIES: 'true'
       DHARMA_ALLOWED_HOSTS: '["localhost","127.0.0.1","api"]'
       DHARMA_CORS_ORIGINS: '["http://localhost:3000"]'
     command: >

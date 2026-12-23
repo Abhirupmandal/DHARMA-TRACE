@@ -9,7 +9,7 @@ import { useSession } from "@/components/SessionProvider";
 import { ErrorState, LoadingBlock } from "@/components/ui";
 import { ROLE_LABELS } from "@/lib/format";
 
-type IconName = "overview" | "members" | "audit" | "security";
+type IconName = "overview" | "evidence" | "cases" | "members" | "audit" | "security";
 
 function NavIcon({ name }: { name: IconName }) {
   const paths: Record<IconName, ReactNode> = {
@@ -19,6 +19,18 @@ function NavIcon({ name }: { name: IconName }) {
         <rect x="14" y="3" width="7" height="7" rx="1.5" />
         <rect x="3" y="14" width="7" height="7" rx="1.5" />
         <path d="M14 17.5h7M17.5 14v7" />
+      </>
+    ),
+    evidence: (
+      <>
+        <path d="M11.5 3 4.5 6.5v9L11.5 19l7-3.5v-9z" />
+        <path d="m4.5 6.5 7 3.5 7-3.5M11.5 10v9" />
+      </>
+    ),
+    cases: (
+      <>
+        <path d="M3.5 7.5h16v11h-16z" />
+        <path d="M8.5 7.5V5.8a1.3 1.3 0 0 1 1.3-1.3h3.4a1.3 1.3 0 0 1 1.3 1.3v1.7M3.5 12.5h16" />
       </>
     ),
     members: (
@@ -48,15 +60,16 @@ function NavIcon({ name }: { name: IconName }) {
   );
 }
 
-const PHASE_ONE_NAV: { href: string; label: string; icon: IconName; permission?: string; hint: string }[] = [
+const WORKSPACE_NAV: { href: string; label: string; icon: IconName; permission?: string; hint: string }[] = [
   { href: "/app", label: "Overview", icon: "overview", hint: "Workspace posture" },
+  { href: "/app/evidence", label: "Evidence", icon: "evidence", permission: "evidence.read", hint: "Upload and verify originals" },
+  { href: "/app/cases", label: "Cases", icon: "cases", permission: "case.read", hint: "Link evidence and timelines" },
   { href: "/app/members", label: "Members", icon: "members", permission: "member.read", hint: "People and access" },
   { href: "/app/audit", label: "Audit trail", icon: "audit", permission: "audit.read", hint: "Accountability log" },
   { href: "/app/security", label: "Security", icon: "security", hint: "MFA, sessions, keys" },
 ];
 
 const FUTURE_MODULES = [
-  { label: "Evidence", phase: "Phase 2" },
   { label: "Intelligence", phase: "Phase 3" },
   { label: "Financial", phase: "Phase 4" },
   { label: "Campaigns", phase: "Phase 5" },
@@ -106,7 +119,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     );
   }
 
-  const allowedNav = PHASE_ONE_NAV.filter((item) => !item.permission || me.permissions.includes(item.permission));
+  const allowedNav = WORKSPACE_NAV.filter((item) => !item.permission || me.permissions.includes(item.permission));
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -171,9 +184,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             </p>
           </div>
 
-          <nav className="flex-1 px-3 py-4" aria-label="Phase 1 modules">
+          <nav className="flex-1 px-3 py-4" aria-label="Workspace modules">
             <p className="px-2 pb-2 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-paper-300/50">
-              Phase 1 · Foundation
+              Phase 1–2 · Workspace
             </p>
             <ul className="space-y-1">
               {allowedNav.map((item) => {

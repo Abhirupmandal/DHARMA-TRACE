@@ -7,7 +7,7 @@
 ## Phase 1 — Identity, security and tenant isolation (current)
 
 - Completed code: FastAPI control plane with registration, login, MFA, session refresh, RBAC, tenant keys, audit chain, invitations, RBAC matrix, schema, docs, tests, migration, Docker compose, ruff and pytest.
-- Remaining checks: PostgreSQL RLS/trigger execution on a real PostgreSQL instance; integration tests with real Redis; email delivery; production configuration; penetration test.
+- PostgreSQL check: opt-in integration tests run migrations, RLS isolation and append-only audit triggers on PostgreSQL 16 with a non-superuser runtime role. Remaining checks: run that CI job and staging validation; integration tests with real Redis; email delivery; production configuration; penetration test.
 
 ## Phase 2 — Evidence intelligence core
 

@@ -27,6 +27,9 @@ Thumbs.db
 .idea/
 .vscode/
 
+# Local evidence store
+.evidence-store/
+
 # Local state and redirected dependency caches
 .tmp/
 coverage.xml

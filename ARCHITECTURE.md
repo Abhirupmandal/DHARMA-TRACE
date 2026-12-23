@@ -192,7 +192,7 @@ Phase 1 uses PostgreSQL as the system of record. SQLite is supported only for lo
 | MFA seed encryption | AES-256-GCM under a separate 32-byte key | AAD = `dharma-trace:mfa-seed:{user_id}` |
 | TOTP | RFC 6238 via pyotp, 30-second step, window ±1 with replay tracking | Recovery codes are single-use SHA-256 hashes |
 
-The master key and MFA key are environment secrets in Phase 1. The `EnvelopeKeyManager` interface is the seam for replacing the environment master key with a cloud KMS or HSM in a later phase. A KMS/HSM integration does not exist yet.
+The master key and MFA key are environment secrets in Phase 1. The `EnvelopeKeyManager` interface is the seam for replacing the environment master key with a cloud KMS or HSM. A `KeyCustodyProvider` abstraction now sits behind `EnvelopeKeyManager`: `EnvironmentKeyCustodyProvider` uses the environment master key, and `KmsKeyCustodyProvider` is a stub ready for a KMS client (AWS KMS, GCP Cloud KMS, Azure Key Vault, or an on-prem HSM). Select the backend with `DHARMA_KEY_CUSTODY_BACKEND`.
 
 ## 9. Standards alignment
 
@@ -218,6 +218,8 @@ TAXII 2.1 is the planned transport for Phase 7. These schemas are not a complete
 - [ADR 0002](docs/adr/0002-tenant-isolation-and-key-wrapping.md): application tenant scoping + PostgreSQL RLS + wrapped per-tenant DEKs.
 - [ADR 0003](docs/adr/0003-local-auth-cookies-and-csrf.md): local auth with cookie sessions, CSRF and bearer support; OIDC federation deferred.
 - [ADR 0004](docs/adr/0004-standards-alignment-stix-prov.md): STIX 2.1, PROV and JSON Schema profiles.
+- [ADR 0005](docs/adr/0005-evidence-ingestion-and-storage.md): evidence ingestion, encrypted object storage, integrity and custody hash chain.
+- [ADR 0006](docs/adr/0006-case-management-and-timeline-reconstruction.md): tenant-scoped cases, evidence links and derived case timeline reconstruction.
 
 ## 12. Known architectural limits
 

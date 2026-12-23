@@ -42,24 +42,6 @@ def _encode(settings: Settings, claims: dict[str, Any]) -> str:
     )
 
 
-def _decode(settings: Settings, token: str, expected_type: str) -> dict[str, Any]:
-    try:
-        payload = jwt.decode(
-            token,
-            settings.jwt_secret.get_secret_value(),
-            algorithms=["HS256"],
-            audience=settings.jwt_audience,
-            issuer=settings.jwt_issuer,
-            options={"require": ["iss", "aud", "sub", "iat", "nbf", "exp", "jti", "token_type"]},
-            leeway=5,
-        )
-    except jwt.PyJWTError as exc:
-        raise TokenError("Invalid or expired token") from exc
-    if payload.get("token_type") != expected_type:
-        raise TokenError("Invalid token purpose")
-    return payload
-
-
 def _base_claims(settings: Settings, token_type: str, now: datetime) -> dict[str, Any]:
     return {
         "iss": settings.jwt_issuer,
@@ -97,8 +79,35 @@ def create_access_token(
     return _encode(settings, claims), expires_at
 
 
+
+
+
+
+def verify_token_purpose(settings: Settings, token: str, expected_type: str) -> dict[str, Any]:
+    """Decode a JWT and verify its token_type matches expected_type.
+
+    Returns the decoded payload dict on success.
+    Raises TokenError if the token is malformed, expired, or has the wrong purpose.
+    """
+    try:
+        payload = jwt.decode(
+            token,
+            settings.jwt_secret.get_secret_value(),
+            algorithms=["HS256"],
+            audience=settings.jwt_audience,
+            issuer=settings.jwt_issuer,
+            options={"require": ["iss", "aud", "sub", "iat", "nbf", "exp", "jti", "token_type"]},
+            leeway=5,
+        )
+    except jwt.PyJWTError as exc:
+        raise TokenError("Invalid or expired token") from exc
+    if payload.get("token_type") != expected_type:
+        raise TokenError("Invalid token purpose")
+    return payload
+
+
 def decode_access_token(settings: Settings, token: str) -> AccessClaims:
-    payload = _decode(settings, token, "access")
+    payload = verify_token_purpose(settings, token, "access")
     try:
         return AccessClaims(
             user_id=uuid.UUID(payload["sub"]),
@@ -133,7 +142,7 @@ def create_mfa_challenge_token(
 
 
 def decode_mfa_challenge_token(settings: Settings, token: str) -> MfaChallengeClaims:
-    payload = _decode(settings, token, "mfa_challenge")
+    payload = verify_token_purpose(settings, token, "mfa_challenge")
     try:
         return MfaChallengeClaims(
             user_id=uuid.UUID(payload["sub"]),

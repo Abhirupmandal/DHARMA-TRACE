@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from .models import (
     AuditOutcome,
+    CaseStatus,
     KeyStatus,
     MembershipStatus,
     Role,
@@ -261,4 +262,182 @@ class HealthResponse(StrictModel):
     checks: dict[str, str] = Field(default_factory=dict)
 
 
-PositiveLimit = Annotated[int, Field(ge=1, le=200)]
+
+
+class EvidenceIngestRequest(StrictModel):
+    title: str = Field(min_length=1, max_length=200)
+    content_type: str = Field(min_length=1, max_length=120)
+    handling_classification: str | None = Field(default=None, max_length=64)
+    case_reference: str | None = Field(default=None, max_length=120)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class EvidenceRecordOut(StrictModel):
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    title: str
+    content_type: str
+    size_bytes: int
+    sha256_digest: str
+    storage_uri: str
+    storage_key_version: int
+    original_preserved: bool
+    status: str
+    handling_classification: str | None
+    case_reference: str | None
+    metadata: dict[str, Any] = Field(validation_alias="metadata_json")
+    created_by_user_id: uuid.UUID | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class EvidenceIngestResponse(StrictModel):
+    evidence: EvidenceRecordOut
+    custody_event_id: uuid.UUID
+
+
+class EvidenceVerifyResponse(StrictModel):
+    evidence_id: uuid.UUID
+    digest_matches: bool
+    stored_digest: str
+    computed_digest: str | None
+    original_preserved: bool
+    failure_reason: str | None = None
+    custody_event_id: uuid.UUID
+    verified_at: datetime
+
+
+class EvidenceListResponse(StrictModel):
+    items: list[EvidenceRecordOut]
+    has_more: bool
+
+
+class CustodyEventOut(StrictModel):
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    evidence_id: uuid.UUID
+    sequence: int
+    event_type: str
+    actor_user_id: uuid.UUID | None
+    occurred_at: datetime
+    details: dict[str, Any]
+    prev_hash: str
+    event_hash: str
+
+
+class CustodyListResponse(StrictModel):
+    items: list[CustodyEventOut]
+
+
+class CustodyVerifyResponse(StrictModel):
+    valid: bool
+    checked_events: int
+    first_invalid_sequence: int | None
+    head_sequence: int
+    computed_last_hash: str | None
+
+
+CASE_NUMBER_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{1,58}$"
+
+
+def _clean_title(value: str | None) -> str:
+    cleaned = " ".join((value or "").split())
+    if not cleaned:
+        raise ValueError("Must not be blank")
+    return cleaned
+
+
+def _clean_optional_text(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+class CaseCreateRequest(StrictModel):
+    case_number: str = Field(pattern=CASE_NUMBER_PATTERN)
+    title: str = Field(min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=4000)
+    classification: str | None = Field(default=None, max_length=64)
+
+    _strip_title = field_validator("title")(_clean_title)
+    _strip_optional = field_validator("description", "classification")(_clean_optional_text)
+
+
+class CaseUpdateRequest(StrictModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=4000)
+    classification: str | None = Field(default=None, max_length=64)
+    status: CaseStatus | None = None
+
+    _strip_title = field_validator("title")(_clean_title)
+    _strip_optional = field_validator("description", "classification")(_clean_optional_text)
+
+    @model_validator(mode="after")
+    def at_least_one_change(self) -> CaseUpdateRequest:
+        if not self.model_fields_set:
+            raise ValueError("Provide at least one of title, description, classification or status")
+        return self
+
+
+class CaseOut(StrictModel):
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    case_number: str
+    title: str
+    description: str | None
+    classification: str | None
+    status: CaseStatus
+    created_by_user_id: uuid.UUID | None
+    closed_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    evidence_count: int = 0
+
+
+class CaseListResponse(StrictModel):
+    items: list[CaseOut]
+    has_more: bool
+
+
+class CaseEvidenceLinkRequest(StrictModel):
+    evidence_id: uuid.UUID
+    note: str | None = Field(default=None, max_length=500)
+
+    _strip_note = field_validator("note")(_clean_optional_text)
+
+
+class CaseEvidenceLinkOut(StrictModel):
+    id: uuid.UUID
+    case_id: uuid.UUID
+    evidence_id: uuid.UUID
+    linked_by_user_id: uuid.UUID | None
+    linked_at: datetime
+    note: str | None
+    evidence: EvidenceRecordOut
+
+
+class CaseEvidenceListResponse(StrictModel):
+    items: list[CaseEvidenceLinkOut]
+
+
+class CaseTimelineItemOut(StrictModel):
+    occurred_at: datetime
+    source: Literal["case", "custody"]
+    event_type: str
+    evidence_id: uuid.UUID | None
+    evidence_title: str | None
+    actor_user_id: uuid.UUID | None
+    sequence: int | None
+    details: dict[str, Any]
+    prev_hash: str | None
+    event_hash: str | None
+
+
+class CaseTimelineResponse(StrictModel):
+    case_id: uuid.UUID
+    generated_at: datetime
+    evidence_count: int
+    case_event_count: int
+    custody_event_count: int
+    items: list[CaseTimelineItemOut]

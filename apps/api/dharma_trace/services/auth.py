@@ -399,29 +399,51 @@ def _consume_recovery_code(db: Session, user_id: uuid.UUID, code: str, now: date
     return False
 
 
-def _verify_second_factor(
-    db: Session, settings: Settings, user: User, code: str, now: datetime
-) -> str | None:
+def _verify_totp(db: Session, settings: Settings, user: User, code: str, now: datetime) -> str | None:
+    """Verify a TOTP code. Returns 'totp' on success, None on failure or stale step."""
     if not user.mfa_enabled or user.mfa_secret_encrypted is None:
         return None
     cleaned = code.strip()
-    if cleaned.isdigit() and len(cleaned) == 6:
-        secret = _secret_box(settings).decrypt(
-            user.mfa_secret_encrypted, purpose="mfa-seed", subject=str(user.id)
-        ).decode("utf-8")
-        totp = pyotp.TOTP(secret)
-        current_step = int(now.timestamp()) // 30
-        for candidate in (current_step, current_step - 1, current_step + 1):
-            expected = totp.at(candidate * 30)
-            if hmac.compare_digest(expected, cleaned):
-                if user.mfa_last_used_step is not None and candidate <= user.mfa_last_used_step:
-                    return None
-                user.mfa_last_used_step = candidate
-                return "totp"
+    if not (cleaned.isdigit() and len(cleaned) == 6):
         return None
-    if _consume_recovery_code(db, user.id, cleaned, now):
-        return "recovery"
+    secret = _secret_box(settings).decrypt(
+        user.mfa_secret_encrypted, purpose="mfa-seed", subject=str(user.id)
+    ).decode("utf-8")
+    totp = pyotp.TOTP(secret)
+    current_step = int(now.timestamp()) // 30
+    for candidate in (current_step, current_step - 1, current_step + 1):
+        expected = totp.at(candidate * 30)
+        if hmac.compare_digest(expected, cleaned):
+            if user.mfa_last_used_step is not None and candidate <= user.mfa_last_used_step:
+                return None
+            user.mfa_last_used_step = candidate
+            return "totp"
     return None
+
+
+def _verify_recovery_code(db: Session, user_id: uuid.UUID, code: str, now: datetime) -> str | None:
+    """Verify a single-use recovery code. Returns 'recovery' on success, None on failure."""
+    cleaned = code.strip().upper().replace("-", "").replace(" ", "")
+    wanted = hashlib.sha256(f"{user_id}:{cleaned}".encode()).hexdigest()
+    codes = list(
+        db.scalars(
+            select(RecoveryCode).where(RecoveryCode.user_id == user_id, RecoveryCode.used_at.is_(None))
+        )
+    )
+    for row in codes:
+        if hmac.compare_digest(row.code_hash, wanted):
+            row.used_at = now
+            return "recovery"
+    return None
+
+
+def _verify_second_factor(
+    db: Session, settings: Settings, user: User, code: str, now: datetime
+) -> str | None:
+    method = _verify_totp(db, settings, user, code, now)
+    if method is not None:
+        return method
+    return _verify_recovery_code(db, user.id, code, now)
 
 
 def verify_mfa(

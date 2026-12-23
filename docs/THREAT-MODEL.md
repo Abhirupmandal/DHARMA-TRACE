@@ -19,7 +19,7 @@ Version: Phase 1 (0.1.x). Method: asset-centred analysis with STRIDE-style categ
 | Audit trail and chain head | Accountability, non-repudiation, incident reconstruction | `audit_events`, `audit_heads` |
 | Membership and role data | Privilege and access decisions | `memberships`, `invitations` |
 | Tenant configuration and existence | Metadata confidentiality | `tenants` |
-| Evidence originals, case data, indicators | Future investigation integrity and privacy | Not stored yet (Phase 2+) |
+| Evidence originals, case data, indicators | Investigation integrity and privacy | Evidence metadata, custody chains, cases, case-evidence links and case events in PostgreSQL; encrypted evidence originals in the tenant object store (Phase 2) |
 | Authorised financial records | High-sensitivity personal/financial data | Not stored yet (Phase 4+) |
 | Model artifacts, datasets, evaluation results | Reproducibility, bias and overclaim risk | Not present yet (Phase 6+) |
 | Standards schemas and exchange records | Interoperability and policy compliance | `standards/` (drafts) |
@@ -64,7 +64,7 @@ Version: Phase 1 (0.1.x). Method: asset-centred analysis with STRIDE-style categ
 | T2 | Spoofing | Session theft via XSS or CSRF | Access/refresh cookies `HttpOnly`, `SameSite=Lax`; 15-min access token; CSRF double submit + Origin allowlist; CSP on web app; no tokens in localStorage | Next.js CSP uses `unsafe-inline` and `unsafe-eval` for compatibility. Tighten with nonces in deployment. Any XSS on the web origin can act as the user |
 | T3 | Spoofing | Stolen refresh token replayed | Rotation on every use; replay revokes the session; refresh cookie path restricted; CSRF required | If attacker uses a token before the legitimate client, the legitimate client's next refresh triggers reuse detection but the attacker may already hold a valid access token. Alerting on reuse is manual (audit query) |
 | T4 | Elevation of privilege | Member changes role, owner or another tenant's access | Server-side RBAC; no owner assignment via invitation/update; self-change blocked; admins cannot modify owners; current membership role used for authorization; denied actions audited; tests cover denial paths | No ownership transfer or co-owner feature yet. Future transfer flow needs re-authentication and dual control |
-| T5 | Elevation / Info disclosure | Cross-tenant IDOR or missing `tenant_id` predicate | Services pass tenant from principal; cross-tenant IDs return 404; scoped tokens bind tenant before RLS lookup; RLS policies on seven tables; isolation tests | PostgreSQL RLS itself was not executed here and is bypassed by superuser in local Compose. Enforce non-superuser runtime role and add PostgreSQL RLS integration tests in CI before pilot |
+| T5 | Elevation / Info disclosure | Cross-tenant IDOR or missing `tenant_id` predicate | Services pass tenant from principal; cross-tenant IDs return 404; scoped tokens bind tenant before RLS lookup; RLS policies on all tenant-owned tables; isolation tests; PostgreSQL 16 integration test proves RLS with a non-superuser `NOBYPASSRLS` role | Local Compose still uses a superuser for the API, where RLS is bypassed. Enforce a non-superuser runtime role in deployment and run the PostgreSQL CI job before pilot |
 | T6 | Info disclosure | One tenant's DEK or data exposed to another tenant | Independent random DEK per tenant; AES-256-GCM wrap with tenant + version AAD; MFA key separated from master key; wrapped material never returned by API; cross-tenant AAD unwrap fails in tests | Environment master key compromise exposes all wrapped DEKs. No KMS/HSM, no KEK rotation, no split custody yet. Production requires external KMS and access separation |
 | T7 | Spoofing | MFA bypass, OTP replay, recovery-code abuse | Short-lived MFA challenge JWT; TOTP step replay tracking; single-use hashed recovery codes; failure lockout; MFA challenge not issued before valid password; session AMR recorded | Real-time phishing/relay of OTP is possible. No WebAuthn/passkeys yet. Recovery codes are stored as fast hashes protected by account authentication and rate limits |
 | T8 | Spoofing | Invitation hijack or reuse | 256-bit random token; only SHA-256 hash stored; 72-hour expiry; single use; email binding; existing accounts must confirm password; no auto-session on acceptance | E-mail delivery is manual. If the inviter sends the link over a compromised channel, the invitee's email account or existing password is still required, but a new-account link could be claimed by whoever possesses it. Recommended: add verified email delivery and domain allowlists before pilot |
@@ -85,7 +85,7 @@ These are not implemented; they are recorded so later phases do not treat them a
 
 | Phase | Threat | Required control direction |
 | --- | --- | --- |
-| 2 Evidence | Original file altered, replaced or silently deleted | Content-addressed storage, immutable originals, per-tenant keys, SHA-256 re-verification, chain-of-custody append events, signed custody checkpoints |
+| 2 Evidence | Original file altered, replaced or silently deleted | Content-addressed storage, immutable originals, per-tenant keys, SHA-256 re-verification, hash-chained custody events with head tracking, PostgreSQL append-only triggers, signed custody checkpoints |
 | 2 Evidence | Malicious uploaded file attacks parser or analyst workstation | Type/size limits, sandboxed parsing workers, no macro execution, antivirus integration, safe rendering, parser isolation |
 | 2 Evidence | Evidence leak across tenants | Separate institutional evidence storage, per-tenant KMS keys, no shared buckets, tenant-tagged object paths, access logs per tenant |
 | 3 Intelligence | Unverified or poisoned public indicator causes false link | Source provenance, collection timestamps, confidence and verification states, independent corroboration, analyst review, expiry of indicators |
@@ -100,9 +100,11 @@ These are not implemented; they are recorded so later phases do not treat them a
 
 ## 7. Security test coverage and gaps
 
-**Covered by automated tests (SQLite, in-process):** authentication failures, lockout, CSRF, Origin rejection, cookie flags, refresh rotation/reuse, session revocation, MFA replay and recovery, role denials, cross-tenant member/audit access, audit tamper detection, key wrapping/rotation, production config fail-closed, headers, rate limiting, standards schema rules.
+**Covered by automated tests (SQLite, in-process):** authentication failures, lockout, CSRF, Origin rejection, cookie flags, refresh rotation/reuse, session revocation, MFA replay and recovery, role denials, cross-tenant member/audit access, audit tamper detection, key wrapping/rotation, production config fail-closed, headers, rate limiting, standards schema rules, evidence integrity, custody hash chains, case RBAC, case-evidence links, timeline reconstruction and cross-tenant case isolation.
 
-**Not covered here:** PostgreSQL RLS and triggers, Redis limiter behaviour, container hardening, TLS, browser XSS, dependency vulnerabilities, load/DoS behaviour, backup restore, incident response rehearsal, external penetration test.
+**Covered by PostgreSQL integration tests:** migrations, RLS tenant isolation on every tenant-scoped table with a non-superuser `NOBYPASSRLS` role, transaction-local context reset, cross-tenant write rejection, and append-only triggers for UPDATE, DELETE and TRUNCATE on `audit_events` and `evidence_custody_events`.
+
+**Not covered here:** Redis limiter behaviour, container hardening, TLS, browser XSS, dependency vulnerabilities, load/DoS behaviour, backup restore, incident response rehearsal, external penetration test.
 
 ## 8. Open decisions
 

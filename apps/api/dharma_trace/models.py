@@ -12,6 +12,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy import Enum as SAEnum
@@ -277,3 +278,239 @@ class AuditEvent(Base):
     occurred_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, nullable=False)
     prev_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+
+class CaseStatus(StrEnum):
+    OPEN = "open"
+    UNDER_REVIEW = "under_review"
+    CLOSED = "closed"
+
+
+class CaseEventType(StrEnum):
+    CASE_CREATED = "case_created"
+    CASE_UPDATED = "case_updated"
+    STATUS_CHANGED = "status_changed"
+    EVIDENCE_LINKED = "evidence_linked"
+    EVIDENCE_UNLINKED = "evidence_unlinked"
+
+
+class EvidenceStatus(StrEnum):
+    ACTIVE = "active"
+    ARCHIVED = "archived"
+
+
+class CustodyEventType(StrEnum):
+    INGESTED = "ingested"
+    ACCESSED = "accessed"
+    VERIFIED = "verified"
+    EXPORTED = "exported"
+    TRANSFERRED = "transferred"
+
+
+class EvidenceRecord(Base):
+    """Tenant-scoped metadata for one ingested evidence original.
+
+    The original bytes are stored in the tenant-isolated object store and
+    encrypted with the tenant's active DEK. This row keeps the content
+    address (SHA-256), size, content type, storage reference and handling
+    metadata so the original can be re-verified later.
+    """
+
+    __tablename__ = "evidence_records"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "sha256_digest", name="uq_evidence_records_tenant_digest"
+        ),
+        Index("ix_evidence_records_tenant_created", "tenant_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    storage_uri: Mapped[str] = mapped_column(String(500), nullable=False)
+    storage_key_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    original_preserved: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    status: Mapped[EvidenceStatus] = mapped_column(
+        _enum(EvidenceStatus, "evidence_status"),
+        default=EvidenceStatus.ACTIVE,
+        nullable=False,
+    )
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    handling_classification: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    case_reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class Case(Base):
+    """Tenant-scoped investigation case.
+
+    Cases group evidence records without changing the evidence originals or
+    their custody chains. `case_number` is unique per tenant and is separate
+    from the free-text `evidence_records.case_reference` captured at ingest.
+    """
+
+    __tablename__ = "cases"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "case_number", name="uq_cases_tenant_number"),
+        Index("ix_cases_tenant_status", "tenant_id", "status"),
+        Index("ix_cases_tenant_created", "tenant_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    case_number: Mapped[str] = mapped_column(String(60), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    classification: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[CaseStatus] = mapped_column(
+        _enum(CaseStatus, "case_status"), default=CaseStatus.OPEN, nullable=False
+    )
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    closed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class CaseEvidenceLink(Base):
+    """Association between one case and one evidence record."""
+
+    __tablename__ = "case_evidence_links"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "case_id", "evidence_id", name="uq_case_evidence_tenant_case_evidence"
+        ),
+        Index("ix_case_evidence_tenant_case", "tenant_id", "case_id"),
+        Index("ix_case_evidence_tenant_evidence", "tenant_id", "evidence_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("cases.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    evidence_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("evidence_records.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    linked_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    linked_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, nullable=False)
+
+
+class CaseEvent(Base):
+    """Case lifecycle event used to reconstruct a case timeline.
+
+    Timeline items merge these case events with the custody events of linked
+    evidence records. Case events never store evidence content.
+    """
+
+    __tablename__ = "case_events"
+    __table_args__ = (
+        Index(
+            "ix_case_events_tenant_case_occurred",
+            "tenant_id",
+            "case_id",
+            "occurred_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("cases.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    event_type: Mapped[CaseEventType] = mapped_column(
+        _enum(CaseEventType, "case_event_type"), nullable=False
+    )
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    evidence_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("evidence_records.id", ondelete="SET NULL"), nullable=True
+    )
+    occurred_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, nullable=False)
+    details: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+
+class EvidenceCustodyEvent(Base):
+    """Append-only, hash-chained chain-of-custody record for an evidence original.
+
+    Each event records who touched the evidence, when and why. Events are
+    tenant-scoped, ordered per evidence record and never updated or deleted.
+    `prev_hash` links to the previous event hash (or genesis for sequence 1),
+    and `event_hash` covers the canonical event payload.
+    """
+
+    __tablename__ = "evidence_custody_events"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "evidence_id",
+            "sequence",
+            name="uq_custody_tenant_evidence_sequence",
+        ),
+        Index("ix_evidence_custody_tenant_evidence", "tenant_id", "evidence_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    evidence_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("evidence_records.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    event_type: Mapped[CustodyEventType] = mapped_column(
+        _enum(CustodyEventType, "custody_event_type"), nullable=False
+    )
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    occurred_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, nullable=False)
+    details: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    prev_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class EvidenceCustodyHead(Base):
+    """Chain head for one evidence record's custody events.
+
+    The head is locked while a custody event is appended so sequence numbers
+    and hashes are allocated in order. It also lets verification detect a
+    deleted trailing event or a head mismatch.
+    """
+
+    __tablename__ = "evidence_custody_heads"
+
+    evidence_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("evidence_records.id", ondelete="RESTRICT"), primary_key=True
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    last_sequence: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )

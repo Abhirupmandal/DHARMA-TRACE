@@ -156,6 +156,129 @@ export interface MessageResponse {
   message: string;
 }
 
+export interface EvidenceRecord {
+  id: string;
+  tenant_id: string;
+  title: string;
+  content_type: string;
+  size_bytes: number;
+  sha256_digest: string;
+  storage_uri: string;
+  storage_key_version: number;
+  original_preserved: boolean;
+  status: "active" | "archived";
+  handling_classification: string | null;
+  case_reference: string | null;
+  metadata: Record<string, unknown>;
+  created_by_user_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EvidenceIngestResponse {
+  evidence: EvidenceRecord;
+  custody_event_id: string;
+}
+
+export interface EvidenceList {
+  items: EvidenceRecord[];
+  has_more: boolean;
+}
+
+export interface EvidenceVerifyResponse {
+  evidence_id: string;
+  digest_matches: boolean;
+  stored_digest: string;
+  computed_digest: string | null;
+  original_preserved: boolean;
+  failure_reason: string | null;
+  custody_event_id: string;
+  verified_at: string;
+}
+
+export interface CustodyEvent {
+  id: string;
+  tenant_id: string;
+  evidence_id: string;
+  sequence: number;
+  event_type: string;
+  actor_user_id: string | null;
+  occurred_at: string;
+  details: Record<string, unknown>;
+  prev_hash: string;
+  event_hash: string;
+}
+
+export interface CustodyList {
+  items: CustodyEvent[];
+}
+
+export interface CustodyVerifyResponse {
+  valid: boolean;
+  checked_events: number;
+  first_invalid_sequence: number | null;
+  head_sequence: number;
+  computed_last_hash: string | null;
+}
+
+export type CaseStatus = "open" | "under_review" | "closed";
+
+export interface CaseRecord {
+  id: string;
+  tenant_id: string;
+  case_number: string;
+  title: string;
+  description: string | null;
+  classification: string | null;
+  status: CaseStatus;
+  created_by_user_id: string | null;
+  closed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  evidence_count: number;
+}
+
+export interface CaseList {
+  items: CaseRecord[];
+  has_more: boolean;
+}
+
+export interface CaseEvidenceLink {
+  id: string;
+  case_id: string;
+  evidence_id: string;
+  linked_by_user_id: string | null;
+  linked_at: string;
+  note: string | null;
+  evidence: EvidenceRecord;
+}
+
+export interface CaseEvidenceList {
+  items: CaseEvidenceLink[];
+}
+
+export interface CaseTimelineItem {
+  occurred_at: string;
+  source: "case" | "custody";
+  event_type: string;
+  evidence_id: string | null;
+  evidence_title: string | null;
+  actor_user_id: string | null;
+  sequence: number | null;
+  details: Record<string, unknown>;
+  prev_hash: string | null;
+  event_hash: string | null;
+}
+
+export interface CaseTimeline {
+  case_id: string;
+  generated_at: string;
+  evidence_count: number;
+  case_event_count: number;
+  custody_event_count: number;
+  items: CaseTimelineItem[];
+}
+
 export interface ApiErrorEnvelope {
   error: {
     code: string;

@@ -59,7 +59,7 @@ class RedisRateLimiter:
             if count == 1:
                 self._client.expire(redis_key, window_seconds)
             ttl = int(self._client.ttl(redis_key))
-        except Exception as exc:  # redis exceptions share no common import-safe base
+        except Exception as exc:
             raise AppError(
                 503,
                 "rate_limiter.unavailable",
