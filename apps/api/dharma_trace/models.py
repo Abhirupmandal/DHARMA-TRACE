@@ -493,6 +493,38 @@ class EvidenceCustodyEvent(Base):
     event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
+class IntegrityAlert(Base):
+    """Workspace alert raised when checkpoint verification fails.
+
+    Alerts are addressed to active workspace owners and auditors. Open alerts
+    are updated while the failure repeats and resolved automatically when a
+    later verification passes.
+    """
+
+    __tablename__ = "integrity_alerts"
+    __table_args__ = (
+        Index("ix_integrity_alerts_tenant_created", "tenant_id", "created_at"),
+        Index("ix_integrity_alerts_tenant_resolved", "tenant_id", "resolved_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    code: Mapped[str] = mapped_column(String(80), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    severity: Mapped[str] = mapped_column(String(20), default="critical", nullable=False)
+    summary: Mapped[str] = mapped_column(String(500), nullable=False)
+    details: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    recipient_user_ids: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    recipient_emails: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    delivery: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    occurrences: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
 class EvidenceCustodyHead(Base):
     """Chain head for one evidence record's custody events.
 

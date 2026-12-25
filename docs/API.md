@@ -73,6 +73,7 @@ Rate limits use a fixed window keyed by client IP (and by tenant + email hash fo
 | POST | `/api/v1/checkpoints` | `audit.verify` | Write a signed checkpoint of audit and custody heads |
 | GET | `/api/v1/checkpoints` | `audit.read` | List signed checkpoints for the workspace |
 | GET | `/api/v1/checkpoints/verify` | `audit.verify` | Verify checkpoint signatures and compare the latest checkpoint with the database |
+| GET | `/api/v1/integrity-alerts` | `integrity.alert.read` | List checkpoint verification alerts for owners and auditors |
 | POST | `/api/v1/evidence` | `evidence.ingest` | Ingest one evidence file (multipart upload) |
 | GET | `/api/v1/evidence` | `evidence.read` | List evidence metadata for the tenant |
 | GET | `/api/v1/evidence/{evidence_id}` | `evidence.read` | Read one evidence metadata record |
@@ -208,6 +209,7 @@ A read-only action; verification is a `GET` with a rate limit. There are no upda
 | `member.update` | yes | yes | – | – | – |
 | `audit.read` | yes | yes | – | – | yes |
 | `audit.verify` | yes | yes | – | – | yes |
+| `integrity.alert.read` | yes | – | – | – | yes |
 | `evidence.read` | yes | yes | yes | yes | yes |
 | `evidence.ingest` | yes | yes | yes | – | – |
 | `evidence.verify` | yes | yes | – | yes | yes |
@@ -219,7 +221,7 @@ A read-only action; verification is a `GET` with a rate limit. There are no upda
 
 ## Audit action names (Phase 1)
 
-`tenant.provisioned`, `tenant.key_rotated`, `auth.registration_completed`, `auth.login_succeeded`, `auth.login_failed`, `auth.mfa_challenge_issued`, `auth.mfa_failed`, `auth.mfa_enrollment_started`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.refresh_reuse_detected`, `auth.refresh_failed`, `auth.token_refreshed`, `auth.logout`, `auth.session_revoked`, `authz.denied`, `member.invited`, `member.joined`, `member.updated`, `evidence.ingested`, `evidence.verified`, `evidence.analysis_copy_created`, `evidence.exported`, `evidence.export_denied`, `case.created`, `case.updated`, `case.status_changed`, `case.evidence_linked`, `case.evidence_unlinked`, `integrity.checkpoint_created`.
+`tenant.provisioned`, `tenant.key_rotated`, `auth.registration_completed`, `auth.login_succeeded`, `auth.login_failed`, `auth.mfa_challenge_issued`, `auth.mfa_failed`, `auth.mfa_enrollment_started`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.refresh_reuse_detected`, `auth.refresh_failed`, `auth.token_refreshed`, `auth.logout`, `auth.session_revoked`, `authz.denied`, `member.invited`, `member.joined`, `member.updated`, `evidence.ingested`, `evidence.verified`, `evidence.analysis_copy_created`, `evidence.exported`, `evidence.export_denied`, `case.created`, `case.updated`, `case.status_changed`, `case.evidence_linked`, `case.evidence_unlinked`, `integrity.checkpoint_created`, `integrity.alert_raised`, `integrity.alert_updated`, `integrity.alert_resolved`.
 
 Audit `details` never include passwords, raw tokens, MFA secrets or recovery codes.
 
@@ -571,6 +573,45 @@ The check uses existing permissions: `audit.read` lists checkpoints, `audit.veri
 | --- | --- | --- |
 | 409 | `checkpoint.conflict` | Another checkpoint was written at the same time; try again |
 | 500 | `checkpoint.store_unreadable` | A stored checkpoint file cannot be read |
+
+## Scheduled checkpoints and alerts
+
+Checkpoints do not depend on someone calling the API by hand. The API package includes a maintenance command that creates one signed checkpoint for every active workspace, verifies all checkpoints, and raises an alert when verification fails.
+
+```bash
+cd apps/api
+# Run one cycle (for cron, systemd timer, Kubernetes CronJob or a task scheduler)
+./.venv/Scripts/python.exe -m dharma_trace.cli checkpoints run --once
+# Run continuously with the configured interval
+./.venv/Scripts/python.exe -m dharma_trace.cli checkpoints run --interval 3600
+# Limit a cycle to one or more workspaces
+./.venv/Scripts/python.exe -m dharma_trace.cli checkpoints run --once --tenant-slug example-fiu
+```
+
+The installed `dharma-trace` console script exposes the same commands. `--interval` defaults to `DHARMA_CHECKPOINT_INTERVAL_SECONDS` (3600 seconds). Every cycle prints one JSON object with `event: "checkpoint_cycle"`, `cycle_id`, `ok` and one result per workspace (`checkpoint_created`, `checkpoint_sequence`, `verify_valid`, `issue_codes`, `alert_id`, `alert_occurrences`, `alert_delivery`, `alerts_resolved`, error codes). `--once` exits `0` when every workspace succeeded and `1` when any workspace failed. Continuous mode stops on `SIGTERM` or `SIGINT`.
+
+Per workspace, each cycle:
+
+1. Creates the next signed checkpoint file and appends `integrity.checkpoint_created` with `actor_type: "system"` and a `checkpoint-job-...` request ID.
+2. Verifies all checkpoint files and reconciles the latest checkpoint with the database.
+3. On failure, creates or updates one open alert for the workspace. On success, resolves any open health alert and appends `integrity.alert_resolved`.
+
+### Integrity alerts
+
+An alert has `code` (`checkpoint_verification_failed`), `severity` (`critical`), `summary`, `details` (issue codes, issues, checkpoint count and latest checkpoint sequence/hash), `recipient_user_ids`, `recipient_emails`, `delivery`, `occurrences`, `created_at`, `last_seen_at` and `resolved_at`. Recipients are the active workspace members with role `owner` or `auditor`, captured when the alert is created or updated.
+
+While the same issue codes keep failing, the job updates the open alert (`occurrences` increases) instead of creating duplicates. Alerts are stored in the database for in-app review. Delivery also tries these optional channels:
+
+- Email to the recipient addresses when `DHARMA_SMTP_HOST` and `DHARMA_SMTP_FROM` are set (`DHARMA_SMTP_PORT`, `DHARMA_SMTP_USERNAME`, `DHARMA_SMTP_PASSWORD`, `DHARMA_SMTP_STARTTLS`, `DHARMA_ALERT_TIMEOUT_SECONDS`).
+- JSON webhook `POST` to `DHARMA_ALERT_WEBHOOK_URL` with `event: "integrity_alert"`, alert id, workspace id/slug, summary, occurrences and details.
+
+`delivery` records `in_app: "stored"` and each channel as `sent`, `failed` or `skipped`. A failed email or webhook never discards the stored alert. Alert content never includes evidence bytes, passwords, tokens or key material.
+
+`GET /api/v1/integrity-alerts?limit=50&include_resolved=true` → `200 { "items": [IntegrityAlertOut...], "has_more": false }`
+
+Requires `integrity.alert.read` (owner and auditor only). Results are newest first. `include_resolved=false` returns only open alerts. `integrity.alert_raised` and `integrity.alert_updated` are audit events with outcome `failure`; `integrity.alert_resolved` has outcome `success`.
+
+Limits: the job runs as a separate process. With the default local checkpoint store, run it on the same host or shared volume as the API, or point both at shared storage. Delivery is at-least-once while a failure repeats. Email needs a working SMTP relay and a sender address; webhook delivery needs outbound HTTPS access.
 
 ## Future API surface (not implemented)
 

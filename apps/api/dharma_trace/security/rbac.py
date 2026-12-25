@@ -14,6 +14,7 @@ class Permission(StrEnum):
     MEMBER_UPDATE = "member.update"
     AUDIT_READ = "audit.read"
     AUDIT_VERIFY = "audit.verify"
+    INTEGRITY_ALERT_READ = "integrity.alert.read"
     EVIDENCE_READ = "evidence.read"
     EVIDENCE_INGEST = "evidence.ingest"
     EVIDENCE_VERIFY = "evidence.verify"
@@ -65,6 +66,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.MEMBER_READ,
             Permission.AUDIT_READ,
             Permission.AUDIT_VERIFY,
+            Permission.INTEGRITY_ALERT_READ,
             Permission.EVIDENCE_READ,
             Permission.EVIDENCE_VERIFY,
             Permission.EVIDENCE_EXPORT,

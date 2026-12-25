@@ -8,6 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 RUN groupadd --system app && useradd --system --gid app --home-dir /app app
+RUN mkdir -p /app/.checkpoints && chown -R app:app /app/.checkpoints
 
 COPY pyproject.toml README.md alembic.ini ./
 COPY dharma_trace ./dharma_trace

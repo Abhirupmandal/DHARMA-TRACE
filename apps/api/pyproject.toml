@@ -34,6 +34,9 @@ dev = [
     "ruff>=0.7,<1",
 ]
 
+[project.scripts]
+dharma-trace = "dharma_trace.cli:main"
+
 [tool.setuptools.packages.find]
 include = ["dharma_trace*"]
 

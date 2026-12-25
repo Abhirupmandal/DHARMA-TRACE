@@ -14,7 +14,17 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import __version__
 from .api import middleware
 from .api.rate_limit import build_rate_limiter
-from .api.routers import audit, auth, cases, checkpoints, evidence, health, members, tenants
+from .api.routers import (
+    alerts,
+    audit,
+    auth,
+    cases,
+    checkpoints,
+    evidence,
+    health,
+    members,
+    tenants,
+)
 from .config import Settings, get_settings
 from .db import build_engine, build_session_factory
 from .errors import AppError
@@ -85,6 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(members.router, prefix=prefix)
     app.include_router(audit.router, prefix=prefix)
     app.include_router(checkpoints.router, prefix=prefix)
+    app.include_router(alerts.router, prefix=prefix)
     app.include_router(evidence.router, prefix=prefix)
     app.include_router(cases.router, prefix=prefix)
 

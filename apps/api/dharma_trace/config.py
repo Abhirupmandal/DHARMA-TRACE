@@ -47,6 +47,15 @@ class Settings(BaseSettings):
     mfa_key: SecretStr = SecretStr("")
     checkpoint_key: SecretStr | None = None
     checkpoint_storage_root: str = "./.checkpoints"
+    checkpoint_interval_seconds: int = Field(default=3600, ge=1, le=604800)
+    alert_webhook_url: str | None = None
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_from: str | None = None
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_starttls: bool = True
+    alert_timeout_seconds: int = Field(default=10, ge=1, le=60)
     jwt_issuer: str = "dharma-trace"
     jwt_audience: str = "dharma-trace-api"
 
@@ -90,6 +99,23 @@ class Settings(BaseSettings):
             return None
         _decode_key(value, "checkpoint_key")
         return value
+
+    @field_validator("smtp_password")
+    @classmethod
+    def validate_smtp_password(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None or not value.get_secret_value():
+            return None
+        return value
+
+    @field_validator("alert_webhook_url")
+    @classmethod
+    def validate_alert_webhook_url(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        cleaned = value.strip()
+        if not cleaned.startswith(("http://", "https://")):
+            raise ValueError("DHARMA_ALERT_WEBHOOK_URL must be an http or https URL")
+        return cleaned
 
     @model_validator(mode="after")
     def validate_production(self) -> Settings:

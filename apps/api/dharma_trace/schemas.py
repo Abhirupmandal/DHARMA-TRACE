@@ -499,3 +499,24 @@ class CheckpointVerifyResponse(StrictModel):
     latest_checkpoint_hash: str | None
     generated_at: datetime
     issues: list[CheckpointIssueOut]
+
+
+class IntegrityAlertOut(StrictModel):
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    code: str
+    severity: str
+    summary: str
+    details: dict[str, Any]
+    recipient_user_ids: list[uuid.UUID]
+    recipient_emails: list[str]
+    delivery: dict[str, Any]
+    occurrences: int
+    created_at: datetime
+    last_seen_at: datetime
+    resolved_at: datetime | None
+
+
+class IntegrityAlertListResponse(StrictModel):
+    items: list[IntegrityAlertOut]
+    has_more: bool

@@ -36,6 +36,7 @@ from dharma_trace.models import (
     EvidenceCustodyEvent,
     EvidenceCustodyHead,
     EvidenceRecord,
+    IntegrityAlert,
     Invitation,
     Membership,
     RefreshToken,
@@ -59,6 +60,7 @@ RLS_TABLES = (
     "cases",
     "case_evidence_links",
     "case_events",
+    "integrity_alerts",
 )
 
 
@@ -348,6 +350,18 @@ def _seed_tenants(env: PostgresTestEnv) -> SeedData:
                             last_hash=custody_hash,
                         ),
                         custody_event,
+                        IntegrityAlert(
+                            tenant_id=tenant.id,
+                            code="checkpoint_verification_failed",
+                            fingerprint=hashlib.sha256(
+                                f"alert-{key}-{suffix}".encode()
+                            ).hexdigest(),
+                            summary="Seeded integrity alert",
+                            details={"seed": True},
+                            recipient_user_ids=[str(user.id)],
+                            recipient_emails=[user.email],
+                            delivery={"in_app": "stored"},
+                        ),
                     ]
                 )
                 tenant_ids[key] = tenant.id

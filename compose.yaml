@@ -48,6 +48,8 @@ services:
       uvicorn dharma_trace.asgi:app --host 0.0.0.0 --port 8000 --proxy-headers --no-server-header"
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
+    volumes:
+      - checkpoint-data:/app/.checkpoints
     depends_on:
       postgres:
         condition: service_healthy
@@ -59,6 +61,22 @@ services:
       timeout: 5s
       retries: 12
       start_period: 10s
+    restart: unless-stopped
+
+  checkpoint-job:
+    build:
+      context: ./apps/api
+      dockerfile: ../../infra/docker/api.Dockerfile
+    env_file:
+      - .env
+    environment:
+      DHARMA_DATABASE_URL: postgresql+psycopg://dharma_app:${POSTGRES_APP_PASSWORD}@postgres:5432/${POSTGRES_DB:-dharma_trace}
+    volumes:
+      - checkpoint-data:/app/.checkpoints
+    command: python -m dharma_trace.cli checkpoints run
+    depends_on:
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
   web:
@@ -82,3 +100,4 @@ services:
 
 volumes:
   postgres-data:
+  checkpoint-data:
