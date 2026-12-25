@@ -367,6 +367,61 @@ def get_evidence(
     return record
 
 
+def load_verified_original(
+    db: Session,
+    settings: Settings,
+    store: EvidenceObjectStore,
+    *,
+    tenant_id: uuid.UUID,
+    record: EvidenceRecord,
+) -> bytes:
+    """Decrypt one evidence original and verify it against its stored digest.
+
+    The plaintext is returned only to the caller for the requested operation
+    and is never logged. Failures raise coarse error codes without content.
+    """
+
+    if not record.original_preserved:
+        raise AppError(
+            409,
+            "evidence.original_not_preserved",
+            "Evidence original is marked as not preserved",
+        )
+    key_row = _tenant_key_for_version(
+        db, tenant_id=tenant_id, version=record.storage_key_version
+    )
+    dek = _unwrap_tenant_dek(settings, key_row, tenant_id)
+    try:
+        ciphertext = store.get(tenant_id=tenant_id, storage_uri=record.storage_uri)
+    except FileNotFoundError as exc:
+        raise AppError(
+            404, "evidence.object_missing", "Stored evidence original is missing"
+        ) from exc
+    except EvidenceIntegrityError as exc:
+        raise AppError(
+            409, "evidence.integrity_mismatch", "Stored evidence original failed integrity check"
+        ) from exc
+    try:
+        plaintext = _decrypt_original(
+            dek,
+            ciphertext,
+            tenant_id=tenant_id,
+            evidence_id=record.id,
+            version=key_row.version,
+        )
+    except ValueError as exc:
+        raise AppError(
+            500, "evidence.corrupt", "Stored evidence original could not be decrypted"
+        ) from exc
+    if _sha256(plaintext) != record.sha256_digest:
+        raise AppError(
+            409,
+            "evidence.integrity_mismatch",
+            "Stored evidence original does not match its recorded digest",
+        )
+    return plaintext
+
+
 def create_analysis_copy(
     db: Session,
     settings: Settings,

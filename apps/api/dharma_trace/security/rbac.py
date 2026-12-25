@@ -17,6 +17,7 @@ class Permission(StrEnum):
     EVIDENCE_READ = "evidence.read"
     EVIDENCE_INGEST = "evidence.ingest"
     EVIDENCE_VERIFY = "evidence.verify"
+    EVIDENCE_EXPORT = "evidence.export"
     CASE_READ = "case.read"
     CASE_MANAGE = "case.manage"
 
@@ -34,6 +35,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.EVIDENCE_READ,
             Permission.EVIDENCE_INGEST,
             Permission.EVIDENCE_VERIFY,
+            Permission.EVIDENCE_EXPORT,
             Permission.CASE_READ,
             Permission.CASE_MANAGE,
         }
@@ -65,6 +67,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.AUDIT_VERIFY,
             Permission.EVIDENCE_READ,
             Permission.EVIDENCE_VERIFY,
+            Permission.EVIDENCE_EXPORT,
             Permission.CASE_READ,
         }
     ),

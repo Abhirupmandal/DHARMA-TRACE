@@ -446,6 +446,44 @@ def _verify_second_factor(
     return _verify_recovery_code(db, user.id, code, now)
 
 
+def confirm_reauthentication(
+    db: Session,
+    settings: Settings,
+    *,
+    user: User,
+    password: str,
+    code: str,
+    now: datetime | None = None,
+) -> str:
+    """Confirm password and a fresh second factor for a sensitive action.
+
+    Returns ``totp`` or ``recovery``. TOTP steps and recovery codes are
+    single use, like sign-in. Raises ``auth.mfa_required`` when the account
+    has no active MFA and a generic ``auth.reauth_failed`` otherwise.
+    """
+
+    if not user.mfa_enabled or user.mfa_secret_encrypted is None:
+        raise AppError(
+            409,
+            "auth.mfa_required",
+            "Enable multi-factor authentication before this action.",
+        )
+    current = now or utcnow()
+    method = None
+    if verify_password(user.password_hash, password):
+        method = _verify_second_factor(db, settings, user, code, current)
+    if method is None:
+        _register_failed_attempt(user, settings, current)
+        raise AppError(
+            403,
+            "auth.reauth_failed",
+            "Password or verification code is incorrect.",
+        )
+    user.failed_login_attempts = 0
+    user.locked_until = None
+    return method
+
+
 def verify_mfa(
     db: Session,
     settings: Settings,

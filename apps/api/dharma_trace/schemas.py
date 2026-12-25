@@ -307,6 +307,17 @@ class EvidenceVerifyResponse(StrictModel):
     verified_at: datetime
 
 
+class EvidenceExportRequest(StrictModel):
+    password: str = Field(min_length=1, max_length=256)
+    mfa_code: str = Field(min_length=6, max_length=32)
+    reason: str | None = Field(default=None, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def clean_reason(cls, value: str | None) -> str | None:
+        return _clean_optional_text(value)
+
+
 class EvidenceListResponse(StrictModel):
     items: list[EvidenceRecordOut]
     has_more: bool

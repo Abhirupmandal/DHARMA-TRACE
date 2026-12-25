@@ -4,6 +4,7 @@ import json
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
+from fastapi.responses import Response
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
@@ -13,6 +14,7 @@ from ...schemas import (
     CustodyEventOut,
     CustodyListResponse,
     CustodyVerifyResponse,
+    EvidenceExportRequest,
     EvidenceIngestRequest,
     EvidenceIngestResponse,
     EvidenceListResponse,
@@ -22,6 +24,7 @@ from ...schemas import (
 from ...security.rbac import Permission
 from ...services import custody as custody_service
 from ...services import evidence as evidence_service
+from ...services import exports as export_service
 from ...services.audit import RequestMeta
 from ...services.tenants import Principal
 from ...storage.evidence_store import EvidenceObjectStore
@@ -182,6 +185,44 @@ def verify_evidence(
     )
     db.commit()
     return EvidenceVerifyResponse.model_validate(result)
+
+
+@router.post(
+    "/{evidence_id}/export",
+    dependencies=[Depends(rate_limit("evidence-export-ip", 20, 300))],
+    responses={200: {"content": {"application/zip": {}}}},
+)
+def export_evidence(
+    evidence_id: uuid.UUID,
+    payload: EvidenceExportRequest,
+    principal: Principal = Depends(require_permission(Permission.EVIDENCE_EXPORT)),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    meta: RequestMeta = Depends(get_meta),
+    store: EvidenceObjectStore = Depends(get_evidence_store),
+) -> Response:
+    package = export_service.export_evidence(
+        db,
+        settings,
+        store,
+        tenant_id=principal.tenant.id,
+        evidence_id=evidence_id,
+        actor=principal.user,
+        password=payload.password,
+        mfa_code=payload.mfa_code,
+        reason=payload.reason,
+        meta=meta,
+    )
+    db.commit()
+    return Response(
+        content=package.package_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{package.file_name}"',
+            "X-Package-SHA256": package.package_hash,
+            "X-Evidence-SHA256": package.sha256_digest,
+        },
+    )
 
 
 @router.get("/{evidence_id}/custody", response_model=CustodyListResponse)

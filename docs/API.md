@@ -79,6 +79,7 @@ Rate limits use a fixed window keyed by client IP (and by tenant + email hash fo
 | POST | `/api/v1/evidence/{evidence_id}/verify` | `evidence.verify` | Decrypt and re-check the stored SHA-256 digest |
 | GET | `/api/v1/evidence/{evidence_id}/custody` | `evidence.read` | List the hash-chained custody events for one evidence record |
 | GET | `/api/v1/evidence/{evidence_id}/custody/verify` | `evidence.verify` | Recompute and verify one evidence record's custody chain |
+| POST | `/api/v1/evidence/{evidence_id}/export` | `evidence.export` | Export an evidence original as a verifiable package (password + MFA) |
 | POST | `/api/v1/cases` | `case.manage` | Create a case in the tenant workspace |
 | GET | `/api/v1/cases` | `case.read` | List cases with evidence counts |
 | GET | `/api/v1/cases/{case_id}` | `case.read` | Read one case |
@@ -210,6 +211,7 @@ A read-only action; verification is a `GET` with a rate limit. There are no upda
 | `evidence.read` | yes | yes | yes | yes | yes |
 | `evidence.ingest` | yes | yes | yes | – | – |
 | `evidence.verify` | yes | yes | – | yes | yes |
+| `evidence.export` | yes | yes | – | – | yes |
 | `case.read` | yes | yes | yes | yes | yes |
 | `case.manage` | yes | yes | yes | – | – |
 
@@ -217,7 +219,7 @@ A read-only action; verification is a `GET` with a rate limit. There are no upda
 
 ## Audit action names (Phase 1)
 
-`tenant.provisioned`, `tenant.key_rotated`, `auth.registration_completed`, `auth.login_succeeded`, `auth.login_failed`, `auth.mfa_challenge_issued`, `auth.mfa_failed`, `auth.mfa_enrollment_started`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.refresh_reuse_detected`, `auth.refresh_failed`, `auth.token_refreshed`, `auth.logout`, `auth.session_revoked`, `authz.denied`, `member.invited`, `member.joined`, `member.updated`, `evidence.ingested`, `evidence.verified`, `evidence.analysis_copy_created`, `case.created`, `case.updated`, `case.status_changed`, `case.evidence_linked`, `case.evidence_unlinked`, `integrity.checkpoint_created`.
+`tenant.provisioned`, `tenant.key_rotated`, `auth.registration_completed`, `auth.login_succeeded`, `auth.login_failed`, `auth.mfa_challenge_issued`, `auth.mfa_failed`, `auth.mfa_enrollment_started`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.refresh_reuse_detected`, `auth.refresh_failed`, `auth.token_refreshed`, `auth.logout`, `auth.session_revoked`, `authz.denied`, `member.invited`, `member.joined`, `member.updated`, `evidence.ingested`, `evidence.verified`, `evidence.analysis_copy_created`, `evidence.exported`, `evidence.export_denied`, `case.created`, `case.updated`, `case.status_changed`, `case.evidence_linked`, `case.evidence_unlinked`, `integrity.checkpoint_created`.
 
 Audit `details` never include passwords, raw tokens, MFA secrets or recovery codes.
 
@@ -328,8 +330,9 @@ Every custody event is appended under a row lock on the evidence record and its 
 | `evidence.read` | yes | yes | yes | yes | yes |
 | `evidence.ingest` | yes | yes | yes | – | – |
 | `evidence.verify` | yes | yes | – | yes | yes |
+| `evidence.export` | yes | yes | – | – | yes |
 
-`evidence.read` allows listing custody events. `evidence.verify` allows custody-chain verification in addition to file verification.
+`evidence.read` allows listing custody events. `evidence.verify` allows custody-chain verification in addition to file verification. `evidence.export` allows controlled export of an evidence original with password and MFA confirmation.
 
 | HTTP | Code | Meaning |
 | --- | --- | --- |
@@ -341,6 +344,65 @@ Every custody event is appended under a row lock on the evidence record and its 
 | 500 | `evidence.storage_failed` | Object store refused or failed the write |
 | 500 | `evidence.integrity_check_failed` | Read-back verification after ingest failed; no record was kept |
 | 500 | `tenant.key_unavailable` | The tenant DEK could not be unwrapped |
+
+### Controlled export and offline verification
+
+`POST /api/v1/evidence/{evidence_id}/export` → `200 application/zip`
+
+Requires `evidence.export` (owner, admin, auditor) and is rate limited to 20 requests per 5 minutes per IP. The request body must confirm the action with two factors:
+
+```json
+{ "password": "Correct-Horse-Battery-9!", "mfa_code": "123456", "reason": "Court order 2026-14" }
+```
+
+- `password` (required): the caller's current account password.
+- `mfa_code` (required): a 6-digit TOTP code or an unused recovery code. The account must have MFA enabled; TOTP steps and recovery codes are single use, like sign-in.
+- `reason` (optional, ≤500 chars): a short note stored in the custody and audit events.
+
+The API re-verifies the stored original, then creates a ZIP package and records an `EXPORTED` custody event and an `evidence.exported` audit event in the same transaction. The package contains two entries:
+
+- `original.bin`: the evidence original bytes, unchanged.
+- `manifest.json`: `version`, `package_id`, `exported_at`, `exported_by_user_id`, `tenant_id`, `reason`, `confirmation_method`, `signing_key_id`, evidence metadata, `original` (path, SHA-256, size), `custody_head`, the full `custody_events` chain (including the new `exported` event), `package_hash` and `signature`.
+
+Rules:
+
+- `package_hash` is SHA-256 over canonical JSON of the manifest without `package_hash` and `signature`.
+- `signature` is HMAC-SHA256 over `b"dharma-trace:export-package:v1:" + package_hash`, keyed with `DHARMA_CHECKPOINT_KEY` (or the master-key-derived checkpoint key when unset). `signing_key_id` is `export-hmac-sha256-v1`.
+- Custody events are serialized with UTC ISO 8601 timestamps and hashed with the same rule as `GET /evidence/{id}/custody/verify`.
+- Response headers `X-Package-SHA256` and `X-Evidence-SHA256` carry the package hash and the original SHA-256. The file name is `dharma-export-{evidence_id}.zip`.
+- A failed confirmation returns `403 auth.reauth_failed` with a generic message, increments the failed-attempt counter and records an `evidence.export_denied` audit event. An account without MFA returns `409 auth.mfa_required`, also audited as `evidence.export_denied`.
+- Exporting a missing evidence record returns `404 evidence.not_found`. A missing or tampered original returns `404 evidence.object_missing` or `409 evidence.integrity_mismatch`.
+
+The package is decrypted plaintext. Store and transfer it according to the evidence `handling_classification` and keep the custody record together with it.
+
+#### Standalone offline verifier
+
+`tools/verify_export.py` checks a package without the server. It uses only the Python standard library.
+
+```bash
+python tools/verify_export.py dharma-export-<evidence_id>.zip
+python tools/verify_export.py package.zip --key "<base64 DHARMA_CHECKPOINT_KEY>"
+python tools/verify_export.py package.zip --key-file checkpoint-key.txt --expect-sha256 <hex>
+```
+
+The tool prints a JSON report and exits `0` when the package is valid, `1` when a check fails and `2` for a usage or key error. It checks:
+
+1. The ZIP has exactly `manifest.json` and `original.bin` and the manifest has the expected format.
+2. `package_hash` matches the manifest.
+3. The original size and SHA-256 match the manifest and the evidence metadata.
+4. Every custody event hash, sequence and link recomputes from genesis, the custody head matches the last event, and the last event is the `exported` event for this package.
+5. When `--key` or `--key-file` is supplied, `signature` matches the HMAC over `package_hash`. Without the key, `signature_verified` is `null` and the report proves internal consistency only: an attacker can rewrite the whole package and recompute unkeyed hashes.
+6. When `--expect-sha256` is supplied, the original SHA-256 must match an independently obtained digest.
+
+Issue codes: `package_unreadable`, `package_entries`, `manifest_valid`, `package_hash_matches`, `original_size_matches`, `original_hash_matches`, `custody_chain_invalid`, `custody_head_mismatch`, `export_event_mismatch`, `expected_sha256_matches`, `signature_valid`.
+
+| HTTP | Code | Meaning |
+| --- | --- | --- |
+| 403 | `auth.reauth_failed` | Wrong password or invalid/replayed MFA code for export |
+| 409 | `auth.mfa_required` | Account has no active MFA; export requires it |
+| 404 | `evidence.object_missing` | Stored evidence original is missing |
+| 409 | `evidence.integrity_mismatch` | Stored evidence original failed integrity verification |
+| 409 | `evidence.original_not_preserved` | Evidence record is marked as not preserved |
 
 ## Cases and timeline reconstruction (Phase 2 / DT-033)
 
