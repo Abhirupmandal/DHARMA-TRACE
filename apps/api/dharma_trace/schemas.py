@@ -441,3 +441,50 @@ class CaseTimelineResponse(StrictModel):
     case_event_count: int
     custody_event_count: int
     items: list[CaseTimelineItemOut]
+
+
+class CheckpointAuditAnchor(StrictModel):
+    sequence: int
+    hash: str
+
+
+class CheckpointCustodyAnchor(StrictModel):
+    evidence_id: uuid.UUID
+    sequence: int
+    hash: str
+
+
+class CheckpointDocumentOut(StrictModel):
+    version: int
+    sequence: int
+    checkpoint_id: uuid.UUID
+    tenant_id: uuid.UUID
+    created_at: datetime
+    previous_checkpoint_hash: str | None
+    audit: CheckpointAuditAnchor
+    custody_evidence_count: int
+    custody_heads_digest: str
+    custody_heads: list[CheckpointCustodyAnchor]
+    signing_key_id: str
+    checkpoint_hash: str
+    signature: str
+
+
+class CheckpointListResponse(StrictModel):
+    items: list[CheckpointDocumentOut]
+
+
+class CheckpointIssueOut(StrictModel):
+    code: str
+    checkpoint_sequence: int | None
+    evidence_id: uuid.UUID | None
+    detail: str
+
+
+class CheckpointVerifyResponse(StrictModel):
+    valid: bool
+    checkpoint_count: int
+    latest_checkpoint_sequence: int | None
+    latest_checkpoint_hash: str | None
+    generated_at: datetime
+    issues: list[CheckpointIssueOut]

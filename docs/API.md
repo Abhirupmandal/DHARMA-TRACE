@@ -70,6 +70,9 @@ Rate limits use a fixed window keyed by client IP (and by tenant + email hash fo
 | PATCH | `/api/v1/members/{user_id}` | `member.update` | Change non-owner member role and/or status |
 | GET | `/api/v1/audit-events` | `audit.read` | Page and filter the workspace audit chain |
 | GET | `/api/v1/audit-events/verify` | `audit.verify` | Recompute the full workspace chain |
+| POST | `/api/v1/checkpoints` | `audit.verify` | Write a signed checkpoint of audit and custody heads |
+| GET | `/api/v1/checkpoints` | `audit.read` | List signed checkpoints for the workspace |
+| GET | `/api/v1/checkpoints/verify` | `audit.verify` | Verify checkpoint signatures and compare the latest checkpoint with the database |
 | POST | `/api/v1/evidence` | `evidence.ingest` | Ingest one evidence file (multipart upload) |
 | GET | `/api/v1/evidence` | `evidence.read` | List evidence metadata for the tenant |
 | GET | `/api/v1/evidence/{evidence_id}` | `evidence.read` | Read one evidence metadata record |
@@ -214,7 +217,7 @@ A read-only action; verification is a `GET` with a rate limit. There are no upda
 
 ## Audit action names (Phase 1)
 
-`tenant.provisioned`, `tenant.key_rotated`, `auth.registration_completed`, `auth.login_succeeded`, `auth.login_failed`, `auth.mfa_challenge_issued`, `auth.mfa_failed`, `auth.mfa_enrollment_started`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.refresh_reuse_detected`, `auth.refresh_failed`, `auth.token_refreshed`, `auth.logout`, `auth.session_revoked`, `authz.denied`, `member.invited`, `member.joined`, `member.updated`, `evidence.ingested`, `evidence.verified`, `evidence.analysis_copy_created`, `case.created`, `case.updated`, `case.status_changed`, `case.evidence_linked`, `case.evidence_unlinked`.
+`tenant.provisioned`, `tenant.key_rotated`, `auth.registration_completed`, `auth.login_succeeded`, `auth.login_failed`, `auth.mfa_challenge_issued`, `auth.mfa_failed`, `auth.mfa_enrollment_started`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.refresh_reuse_detected`, `auth.refresh_failed`, `auth.token_refreshed`, `auth.logout`, `auth.session_revoked`, `authz.denied`, `member.invited`, `member.joined`, `member.updated`, `evidence.ingested`, `evidence.verified`, `evidence.analysis_copy_created`, `case.created`, `case.updated`, `case.status_changed`, `case.evidence_linked`, `case.evidence_unlinked`, `integrity.checkpoint_created`.
 
 Audit `details` never include passwords, raw tokens, MFA secrets or recovery codes.
 
@@ -435,6 +438,77 @@ Case timeline events are stored in `case_events`. They are written by the API, n
 | 404 | `case.evidence_link_not_found` | Evidence is not linked to this case |
 | 409 | `case.number_taken` | Case number already used in this tenant |
 | 409 | `case.evidence_already_linked` | Evidence record is already linked to this case |
+
+## Signed integrity checkpoints
+
+The audit and custody chains use unkeyed SHA-256 hashes. A database administrator can rewrite a chain and recompute its hashes. Signed checkpoints close this gap: each checkpoint copies the workspace audit chain head and every evidence custody head, hashes the copy and signs it with the checkpoint key. Checkpoint files are stored in a separate directory, not in the database.
+
+`POST /api/v1/checkpoints` → `201 CheckpointDocumentOut`
+
+Requires `audit.verify` (owner, admin, auditor) and is rate limited to 60 requests per 5 minutes per IP. The request has no body. The API writes the checkpoint file, then appends an `integrity.checkpoint_created` audit event in the same database transaction. The checkpoint therefore anchors the audit chain just before that event. Sequence numbers start at 1 for each workspace; each checkpoint links to the previous checkpoint hash.
+
+```json
+{
+  "version": 1,
+  "sequence": 1,
+  "checkpoint_id": "…",
+  "tenant_id": "…",
+  "created_at": "2026-12-25T00:00:00+00:00",
+  "previous_checkpoint_hash": null,
+  "audit": { "sequence": 3, "hash": "…" },
+  "custody_evidence_count": 1,
+  "custody_heads_digest": "…",
+  "custody_heads": [
+    { "evidence_id": "…", "sequence": 1, "hash": "…" }
+  ],
+  "signing_key_id": "checkpoint-hmac-sha256-v1",
+  "checkpoint_hash": "…",
+  "signature": "…"
+}
+```
+
+- `checkpoint_hash` is SHA-256 over canonical JSON of the document without `checkpoint_hash` and `signature`.
+- `signature` is HMAC-SHA256 over `checkpoint_hash`, keyed with `DHARMA_CHECKPOINT_KEY`. When that variable is unset, the key is derived from `DHARMA_MASTER_KEY` with HMAC-SHA256 and the context string `dharma-trace:checkpoint-signing-key:v1`.
+- `custody_heads_digest` is SHA-256 over the canonical JSON list of `custody_heads`.
+- `custody_heads` lists every evidence record in the workspace, sorted by evidence id, with its custody head sequence and hash. Evidence without events has sequence 0 and the genesis hash (`"0" * 64`).
+- Files are written once with exclusive create. Existing checkpoints are never overwritten through the API.
+
+`GET /api/v1/checkpoints` → `200 { "items": [CheckpointDocumentOut...] }`
+
+Requires `audit.read`. Returns the workspace checkpoints in ascending sequence order. A file that cannot be read returns `500 checkpoint.store_unreadable`.
+
+`GET /api/v1/checkpoints/verify` → `200 CheckpointVerifyResponse`
+
+Requires `audit.verify` and is rate limited to 30 requests per 5 minutes per IP. This is a read-only action; it records no new events.
+
+```json
+{
+  "valid": true,
+  "checkpoint_count": 2,
+  "latest_checkpoint_sequence": 2,
+  "latest_checkpoint_hash": "…",
+  "generated_at": "2026-12-25T00:00:00+00:00",
+  "issues": []
+}
+```
+
+Verification checks, in order:
+
+1. Every file has the expected format, belongs to the workspace and is in sequence order.
+2. Each checkpoint links to the previous checkpoint hash, its document hash matches, and its signature matches the checkpoint key.
+3. The custody count and custody heads digest match the listed heads.
+4. Later checkpoints never move the audit head or an evidence custody head backwards, never change the hash at the same sequence, and never drop an evidence head listed in an earlier checkpoint.
+5. The current audit chain verifies, and the audit event at the latest checkpoint's anchored sequence still has the anchored hash.
+6. Every evidence record in the latest checkpoint still exists, and its custody head or the custody event at the anchored sequence still matches the anchored hash. Each anchored custody chain also passes `custody/verify`.
+
+Issue codes: `checkpoint_unreadable`, `no_checkpoints`, `checkpoint_invalid`, `tenant_mismatch`, `sequence_invalid`, `chain_broken`, `hash_mismatch`, `signature_invalid`, `custody_count_mismatch`, `custody_digest_mismatch`, `audit_rollback`, `audit_head_mismatch`, `custody_rollback`, `custody_head_mismatch`, `custody_head_missing`, `audit_chain_invalid`, `audit_history_rewritten`, `evidence_missing`, `custody_history_rewritten`, `custody_chain_invalid`. Each issue has `code`, `checkpoint_sequence`, `evidence_id` (for custody issues) and a short `detail`. A workspace with no checkpoints returns `valid: false` with `no_checkpoints`.
+
+The check uses existing permissions: `audit.read` lists checkpoints, `audit.verify` creates and verifies them. Evidence ingested after the latest checkpoint is not covered until the next checkpoint is written.
+
+| HTTP | Code | Meaning |
+| --- | --- | --- |
+| 409 | `checkpoint.conflict` | Another checkpoint was written at the same time; try again |
+| 500 | `checkpoint.store_unreadable` | A stored checkpoint file cannot be read |
 
 ## Future API surface (not implemented)
 

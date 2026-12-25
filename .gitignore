@@ -27,8 +27,9 @@ Thumbs.db
 .idea/
 .vscode/
 
-# Local evidence store
+# Local evidence store and signed checkpoints
 .evidence-store/
+.checkpoints/
 
 # Local state and redirected dependency caches
 .tmp/

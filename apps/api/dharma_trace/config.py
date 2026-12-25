@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
+import hmac
 from functools import lru_cache
 from typing import Literal
 
@@ -43,6 +45,8 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr = SecretStr("")
     master_key: SecretStr = SecretStr("")
     mfa_key: SecretStr = SecretStr("")
+    checkpoint_key: SecretStr | None = None
+    checkpoint_storage_root: str = "./.checkpoints"
     jwt_issuer: str = "dharma-trace"
     jwt_audience: str = "dharma-trace-api"
 
@@ -79,6 +83,14 @@ class Settings(BaseSettings):
         _decode_key(value, field_name)
         return value
 
+    @field_validator("checkpoint_key")
+    @classmethod
+    def validate_checkpoint_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None or not value.get_secret_value():
+            return None
+        _decode_key(value, "checkpoint_key")
+        return value
+
     @model_validator(mode="after")
     def validate_production(self) -> Settings:
         if self.environment == "production":
@@ -97,6 +109,22 @@ class Settings(BaseSettings):
     @property
     def mfa_key_bytes(self) -> bytes:
         return _decode_key(self.mfa_key, "mfa_key")
+
+    @property
+    def checkpoint_key_bytes(self) -> bytes:
+        """Signing key for integrity checkpoints.
+
+        Uses ``DHARMA_CHECKPOINT_KEY`` when set. Otherwise derives a dedicated
+        32-byte key from the master key, so existing deployments keep working
+        while production still gets a separate signing key.
+        """
+        if self.checkpoint_key is not None and self.checkpoint_key.get_secret_value():
+            return _decode_key(self.checkpoint_key, "checkpoint_key")
+        return hmac.new(
+            self.master_key_bytes,
+            b"dharma-trace:checkpoint-signing-key:v1",
+            hashlib.sha256,
+        ).digest()
 
 
 @lru_cache(maxsize=1)

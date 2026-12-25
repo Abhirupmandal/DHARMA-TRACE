@@ -24,6 +24,12 @@ Required for any environment:
 
 Optional: `DHARMA_REDIS_URL`, `DHARMA_DATABASE_POOL_SIZE`, `DHARMA_DATABASE_MAX_OVERFLOW`, log level and rate-limit overrides.
 
+Integrity checkpoints:
+
+- `DHARMA_CHECKPOINT_KEY` — base64-encoded 32 bytes. Signs checkpoint files. When unset, the API derives a dedicated signing key from `DHARMA_MASTER_KEY`.
+- `DHARMA_CHECKPOINT_STORAGE_ROOT` — checkpoint directory. Default `./.checkpoints`.
+- Keep this directory outside the control-plane database and outside the evidence store. Put it on storage that the database administrator cannot change. If the checkpoint key is lost, existing checkpoints still verify only after the key is restored; keep the key in the secret manager and back it up.
+
 ## Production requirements
 
 - TLS termination in front of both services.
@@ -33,7 +39,7 @@ Optional: `DHARMA_REDIS_URL`, `DHARMA_DATABASE_POOL_SIZE`, `DHARMA_DATABASE_MAX_
 - Secret manager rather than `.env` files.
 - Database encryption, backups and tested restores.
 - Centralised logging and monitoring.
-- External audit checkpoint export.
+- Checkpoint storage and backup outside the API host, with a tested restore.
 - KMS/HSM-backed key wrapping before pilot.
 
 ## Not yet defined
