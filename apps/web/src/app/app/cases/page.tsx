@@ -18,6 +18,7 @@ import { eventLabel, formatDateTime, formatDetails, shortId } from "@/lib/format
 import type {
   CaseEvidenceLink,
   CaseEvidenceList,
+  CaseIntegrityReport,
   CaseList,
   CaseRecord,
   CaseStatus,
@@ -98,6 +99,7 @@ function TimelineItem({ item }: { item: CaseTimelineItem }) {
 export default function CasesPage() {
   const { me } = useSession();
   const canManage = me?.permissions.includes("case.manage") ?? false;
+  const canVerify = me?.permissions.includes("evidence.verify") ?? false;
 
   const [cases, setCases] = useState<CaseRecord[]>([]);
   const [casesLoading, setCasesLoading] = useState(true);
@@ -113,6 +115,10 @@ export default function CasesPage() {
   const [timeline, setTimeline] = useState<CaseTimeline | null>(null);
   const [timelineLoading, setTimelineLoading] = useState(false);
   const [timelineError, setTimelineError] = useState<unknown>(null);
+
+  const [integrityReport, setIntegrityReport] = useState<CaseIntegrityReport | null>(null);
+  const [integrityBusy, setIntegrityBusy] = useState(false);
+  const [integrityError, setIntegrityError] = useState<unknown>(null);
 
   const [evidenceOptions, setEvidenceOptions] = useState<EvidenceRecord[]>([]);
   const [evidenceOptionsLoading, setEvidenceOptionsLoading] = useState(false);
@@ -169,6 +175,8 @@ export default function CasesPage() {
       setLinkedError(null);
       setTimeline(null);
       setTimelineError(null);
+      setIntegrityReport(null);
+      setIntegrityError(null);
       setManageError(null);
       setManageMessage(null);
       setLinkEvidenceId("");
@@ -350,6 +358,39 @@ export default function CasesPage() {
     } finally {
       setUnlinkingId(null);
     }
+  }
+
+  async function handleIntegrityCheck() {
+    if (!selectedCaseId || integrityBusy) return;
+    const caseId = selectedCaseId;
+    setIntegrityBusy(true);
+    setIntegrityError(null);
+    try {
+      const report = await apiFetch<CaseIntegrityReport>(`/cases/${caseId}/integrity-check`, {
+        method: "POST",
+      });
+      if (selectedRef.current !== caseId) return;
+      setIntegrityReport(report);
+      void loadLinked(caseId);
+      void loadTimeline(caseId);
+    } catch (caught) {
+      if (selectedRef.current === caseId) setIntegrityError(caught);
+    } finally {
+      setIntegrityBusy(false);
+    }
+  }
+
+  function downloadIntegrityReport() {
+    if (!integrityReport) return;
+    const blob = new Blob([JSON.stringify(integrityReport, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `${integrityReport.case_number}-integrity-report.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
   }
 
   return (
@@ -741,6 +782,107 @@ export default function CasesPage() {
                           : "All evidence records in this workspace are already linked to this case."}
                       </p>
                     )
+                  ) : null}
+                </section>
+
+                <section className="card p-6" aria-labelledby="case-integrity-heading">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <p className="eyebrow">Integrity check</p>
+                      <h2 id="case-integrity-heading" className="mt-1 font-serif text-xl font-semibold text-ink">
+                        Case integrity report
+                      </h2>
+                      <p className="mt-1 text-xs leading-5 text-ink-500">
+                        Re-checks every linked original, verifies each custody chain and returns a dated report with a
+                        SHA-256 report hash. Each check appends a verified custody event.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {integrityReport ? (
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={downloadIntegrityReport}>
+                          Download JSON
+                        </button>
+                      ) : null}
+                      {canVerify ? (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => void handleIntegrityCheck()}
+                          disabled={integrityBusy}
+                        >
+                          {integrityBusy ? <Spinner /> : null}
+                          {integrityBusy ? "Checking…" : "Run integrity check"}
+                        </button>
+                      ) : (
+                        <Badge tone="neutral">Needs evidence.verify</Badge>
+                      )}
+                    </div>
+                  </div>
+
+                  {integrityError ? (
+                    <div className="mt-4">
+                      <Notice tone="red" title="Integrity check failed">
+                        <p>{errorMessage(integrityError)}</p>
+                      </Notice>
+                    </div>
+                  ) : null}
+
+                  {integrityReport ? (
+                    <div className="mt-4 space-y-4" aria-live="polite">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge tone={integrityReport.valid ? "green" : "red"}>
+                          {integrityReport.valid ? "All checks passed" : "Checks failed"}
+                        </Badge>
+                        <Badge tone="neutral">{integrityReport.evidence_count} evidence</Badge>
+                        <Badge tone="green">{integrityReport.verified_count} verified</Badge>
+                        {integrityReport.failed_count > 0 ? (
+                          <Badge tone="red">{integrityReport.failed_count} failed</Badge>
+                        ) : null}
+                        <span className="text-[11px] text-ink-500">
+                          Generated {formatDateTime(integrityReport.generated_at)}
+                        </span>
+                      </div>
+                      <div>
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">
+                          Report hash (SHA-256)
+                        </p>
+                        <p className="mt-1 break-all font-mono text-[11px] text-ink-700">{integrityReport.report_hash}</p>
+                      </div>
+                      {integrityReport.evidence.length === 0 ? (
+                        <p className="text-sm text-ink-500">This case has no linked evidence to check.</p>
+                      ) : (
+                        <ul className="divide-y divide-paper-200 rounded-md border border-paper-300">
+                          {integrityReport.evidence.map((item) => (
+                            <li key={item.evidence_id} className="space-y-2 p-4">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-semibold text-ink">{item.title}</span>
+                                <Badge tone={item.digest_matches ? "green" : "red"}>
+                                  {item.digest_matches ? "Digest matches" : "Digest mismatch"}
+                                </Badge>
+                                <Badge tone={item.custody_valid ? "green" : "red"}>
+                                  {item.custody_valid ? "Custody chain valid" : "Custody chain invalid"}
+                                </Badge>
+                                {item.failure_reason ? <Badge tone="red">{item.failure_reason}</Badge> : null}
+                              </div>
+                              <p className="break-all font-mono text-[10px] text-ink-500">
+                                {item.evidence_id} · SHA-256 {item.sha256_digest}
+                              </p>
+                              <p className="text-[11px] text-ink-600">
+                                Custody events checked {item.custody_checked_events} · head #{item.custody_head_sequence} ·{" "}
+                                <span className="break-all font-mono">
+                                  {item.custody_head_hash ? shortId(item.custody_head_hash, 24) : "—"}
+                                </span>{" "}
+                                · checked {formatDateTime(item.verified_at)}
+                              </p>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      <p className="text-[11px] leading-5 text-ink-500">
+                        This report is also recorded in the audit trail as case.integrity_checked with the same report
+                        hash.
+                      </p>
+                    </div>
                   ) : null}
                 </section>
 

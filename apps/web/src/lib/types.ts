@@ -279,6 +279,41 @@ export interface CaseTimeline {
   items: CaseTimelineItem[];
 }
 
+export interface CaseIntegrityEvidence {
+  evidence_id: string;
+  title: string;
+  content_type: string;
+  sha256_digest: string;
+  size_bytes: number;
+  original_preserved: boolean;
+  digest_matches: boolean;
+  computed_digest: string | null;
+  failure_reason: string | null;
+  verified_at: string;
+  custody_event_id: string | null;
+  custody_valid: boolean;
+  custody_checked_events: number;
+  custody_head_sequence: number;
+  custody_head_hash: string | null;
+  custody_first_invalid_sequence: number | null;
+}
+
+export interface CaseIntegrityReport {
+  report_version: number;
+  case_id: string;
+  case_number: string;
+  case_title: string;
+  case_status: CaseStatus;
+  generated_at: string;
+  generated_by_user_id: string | null;
+  valid: boolean;
+  evidence_count: number;
+  verified_count: number;
+  failed_count: number;
+  evidence: CaseIntegrityEvidence[];
+  report_hash: string;
+}
+
 export interface ApiErrorEnvelope {
   error: {
     code: string;

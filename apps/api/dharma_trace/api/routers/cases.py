@@ -5,23 +5,34 @@ import uuid
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
+from ...config import Settings
 from ...models import CaseStatus
 from ...schemas import (
     CaseCreateRequest,
     CaseEvidenceLinkOut,
     CaseEvidenceLinkRequest,
     CaseEvidenceListResponse,
+    CaseIntegrityReportOut,
     CaseListResponse,
     CaseOut,
     CaseTimelineResponse,
     CaseUpdateRequest,
 )
 from ...security.rbac import Permission
+from ...services import case_integrity as case_integrity_service
 from ...services import cases as case_service
 from ...services import evidence as evidence_service
 from ...services.audit import RequestMeta
 from ...services.tenants import Principal
-from ..deps import get_db, get_meta, require_permission
+from ...storage.evidence_store import EvidenceObjectStore
+from ..deps import (
+    get_app_settings,
+    get_db,
+    get_meta,
+    rate_limit,
+    require_permission,
+)
+from .evidence import get_evidence_store
 
 router = APIRouter(prefix="/cases", tags=["cases"])
 
@@ -164,6 +175,32 @@ def list_case_evidence(
 ) -> CaseEvidenceListResponse:
     rows = case_service.list_case_evidence(db, principal.tenant.id, case_id)
     return CaseEvidenceListResponse(items=[_link_out(link, record) for link, record in rows])
+
+
+@router.post(
+    "/{case_id}/integrity-check",
+    response_model=CaseIntegrityReportOut,
+    dependencies=[Depends(rate_limit("case-integrity-ip", 30, 300))],
+)
+def run_case_integrity_check(
+    case_id: uuid.UUID,
+    principal: Principal = Depends(require_permission(Permission.EVIDENCE_VERIFY)),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    meta: RequestMeta = Depends(get_meta),
+    store: EvidenceObjectStore = Depends(get_evidence_store),
+) -> CaseIntegrityReportOut:
+    report = case_integrity_service.run_case_integrity_check(
+        db,
+        settings,
+        store,
+        tenant_id=principal.tenant.id,
+        case_id=case_id,
+        actor_user_id=principal.user.id,
+        meta=meta,
+    )
+    db.commit()
+    return report
 
 
 @router.get("/{case_id}/timeline", response_model=CaseTimelineResponse)

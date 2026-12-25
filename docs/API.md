@@ -89,6 +89,7 @@ Rate limits use a fixed window keyed by client IP (and by tenant + email hash fo
 | DELETE | `/api/v1/cases/{case_id}/evidence/{evidence_id}` | `case.manage` | Unlink an evidence record from a case |
 | GET | `/api/v1/cases/{case_id}/evidence` | `case.read` | List linked evidence metadata |
 | GET | `/api/v1/cases/{case_id}/timeline` | `case.read` | Reconstruct the case timeline from case and custody events |
+| POST | `/api/v1/cases/{case_id}/integrity-check` | `evidence.verify` | Verify all linked evidence and custody chains; return a dated, hashed report |
 
 ## Selected request and response examples
 
@@ -221,7 +222,7 @@ A read-only action; verification is a `GET` with a rate limit. There are no upda
 
 ## Audit action names (Phase 1)
 
-`tenant.provisioned`, `tenant.key_rotated`, `auth.registration_completed`, `auth.login_succeeded`, `auth.login_failed`, `auth.mfa_challenge_issued`, `auth.mfa_failed`, `auth.mfa_enrollment_started`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.refresh_reuse_detected`, `auth.refresh_failed`, `auth.token_refreshed`, `auth.logout`, `auth.session_revoked`, `authz.denied`, `member.invited`, `member.joined`, `member.updated`, `evidence.ingested`, `evidence.verified`, `evidence.analysis_copy_created`, `evidence.exported`, `evidence.export_denied`, `case.created`, `case.updated`, `case.status_changed`, `case.evidence_linked`, `case.evidence_unlinked`, `integrity.checkpoint_created`, `integrity.alert_raised`, `integrity.alert_updated`, `integrity.alert_resolved`.
+`tenant.provisioned`, `tenant.key_rotated`, `auth.registration_completed`, `auth.login_succeeded`, `auth.login_failed`, `auth.mfa_challenge_issued`, `auth.mfa_failed`, `auth.mfa_enrollment_started`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.refresh_reuse_detected`, `auth.refresh_failed`, `auth.token_refreshed`, `auth.logout`, `auth.session_revoked`, `authz.denied`, `member.invited`, `member.joined`, `member.updated`, `evidence.ingested`, `evidence.verified`, `evidence.analysis_copy_created`, `evidence.exported`, `evidence.export_denied`, `case.created`, `case.updated`, `case.status_changed`, `case.evidence_linked`, `case.evidence_unlinked`, `case.integrity_checked`, `integrity.checkpoint_created`, `integrity.alert_raised`, `integrity.alert_updated`, `integrity.alert_resolved`.
 
 Audit `details` never include passwords, raw tokens, MFA secrets or recovery codes.
 
@@ -492,9 +493,29 @@ Items are sorted by `occurred_at` (UTC) ascending. Ties order case events before
 
 Case timeline events are stored in `case_events`. They are written by the API, not protected by PostgreSQL append-only triggers, and the timeline is not a separate hash chain. The tenant audit log records case mutations. Cross-tenant case identifiers return `404 case.not_found`.
 
+### Case integrity check
+
+`POST /api/v1/cases/{case_id}/integrity-check` → `200 CaseIntegrityReportOut`
+
+Requires `evidence.verify` (owner, admin, reviewer, auditor) and is rate limited to 30 requests per 5 minutes per IP. The request has no body. The endpoint verifies every evidence record currently linked to the case:
+
+1. Decrypts the stored original, re-computes SHA-256 and compares it with the recorded digest, exactly as `POST /api/v1/evidence/{id}/verify` does. Each check appends a `VERIFIED` custody event and an `evidence.verified` audit event (success or failure).
+2. Recomputes the full custody hash chain and compares it with the stored head.
+3. Writes one `case.integrity_checked` audit event with outcome `success` or `failure`, the report hash and the failed evidence ids.
+
+The report is dated with `generated_at` (UTC) and includes `report_version`, case id, case number, case title, case status, actor id, counts (`evidence_count`, `verified_count`, `failed_count`), and one `evidence` entry per linked record:
+
+- `evidence_id`, `title`, `content_type`, `sha256_digest`, `size_bytes`
+- `original_preserved`, `digest_matches`, `computed_digest`, `failure_reason`, `verified_at`, `custody_event_id`
+- `custody_valid`, `custody_checked_events`, `custody_head_sequence`, `custody_head_hash`, `custody_first_invalid_sequence`
+
+`valid` is `true` only when every linked record is preserved, its digest matches and its custody chain verifies. A case with no linked evidence returns `valid: true` with zero counts. Originals are never changed and the response never includes evidence content.
+
+`report_hash` is SHA-256 over canonical JSON of the report object without `report_hash`. Canonical JSON uses sorted keys, compact separators (`,` and `:`) and UTF-8 without ASCII escaping. The hash is computed over the serialized response values, so a recipient can recompute it from the returned JSON. The hash is unkeyed and detects later edits to the report; the audit event binds the report hash to the workspace audit chain.
+
 ### Case permissions and error codes
 
-`case.read` allows listing, reading, viewing linked evidence and the timeline. `case.manage` allows creating, updating, linking and unlinking. Owners, admins and analysts have `case.manage`; reviewers and auditors are read-only.
+`case.read` allows listing, reading, viewing linked evidence and the timeline. `case.manage` allows creating, updating, linking and unlinking. `evidence.verify` allows the case integrity check because it decrypts and verifies originals. Owners, admins and analysts have `case.manage`; owners, admins, reviewers and auditors have `evidence.verify`.
 
 | HTTP | Code | Meaning |
 | --- | --- | --- |

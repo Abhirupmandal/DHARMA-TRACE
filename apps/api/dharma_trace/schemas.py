@@ -520,3 +520,38 @@ class IntegrityAlertOut(StrictModel):
 class IntegrityAlertListResponse(StrictModel):
     items: list[IntegrityAlertOut]
     has_more: bool
+
+
+class CaseIntegrityEvidenceOut(StrictModel):
+    evidence_id: uuid.UUID
+    title: str
+    content_type: str
+    sha256_digest: str
+    size_bytes: int
+    original_preserved: bool
+    digest_matches: bool
+    computed_digest: str | None
+    failure_reason: str | None
+    verified_at: datetime
+    custody_event_id: uuid.UUID | None
+    custody_valid: bool
+    custody_checked_events: int
+    custody_head_sequence: int
+    custody_head_hash: str | None
+    custody_first_invalid_sequence: int | None
+
+
+class CaseIntegrityReportOut(StrictModel):
+    report_version: int
+    case_id: uuid.UUID
+    case_number: str
+    case_title: str
+    case_status: CaseStatus
+    generated_at: datetime
+    generated_by_user_id: uuid.UUID | None
+    valid: bool
+    evidence_count: int
+    verified_count: int
+    failed_count: int
+    evidence: list[CaseIntegrityEvidenceOut]
+    report_hash: str
